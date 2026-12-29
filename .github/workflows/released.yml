@@ -1,0 +1,42 @@
+# Takes the Windows installer from the website as a user would, installs it and starts the program.
+name: Released
+on:
+  push:
+    paths: [.github/workflows/released.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $about = Invoke-RestMethod 'https://mcaster1.com/api/updates.php?app=mcaster1podbooth'
+          $file = $about.latest.platforms.windows.files[0]
+          Invoke-WebRequest $file.url -OutFile setup.exe
+          if ((Get-FileHash setup.exe).Hash -ne $file.sha256) { throw 'not the file that the website names' }
+          function Check($path) {
+            $signature = Get-AuthenticodeSignature $path
+            "$path $($signature.Status) $($signature.SignerCertificate.Subject)"
+            if ($signature.Status -ne 'Valid') { throw "$path isn't signed" }
+          }
+          Check setup.exe
+          Start-Process -Wait ./setup.exe /S
+          $folder = "$env:ProgramFiles\Mcaster1PodBooth"
+          Check "$folder\Mcaster1PodBooth.exe"
+          Check "$folder\Uninstall.exe"
+          $env:MC1PODBOOTH_DIR = "$pwd\shows"
+          $app = Start-Process -PassThru "$folder\Mcaster1PodBooth.exe" '--room plan --screenshot windows.png'
+          if (-not $app.WaitForExit(120000)) { $app.Kill(); throw 'it did not finish' }
+          "exit $($app.ExitCode)"
+          Get-Item windows.png
+          Start-Process -Wait "$folder\Uninstall.exe" /S
+          Start-Sleep 5
+          if (Test-Path "$folder\Mcaster1PodBooth.exe") { throw 'it is still there' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: windows.png

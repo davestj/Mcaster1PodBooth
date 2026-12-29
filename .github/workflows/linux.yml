@@ -2,12 +2,13 @@ name: Linux
 on:
   push:
     branches: [main]
+    paths-ignore: ["docs/**", "*.md", ".github/workflows/released.yml"]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   tests:
     uses: ./.github/workflows/test.yml
