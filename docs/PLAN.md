@@ -35,7 +35,7 @@ A phase is done when its exit test passed with printed proof and Dave has tried 
 | 0 | 3D booth: 6 ms per picture at 2560 x 1440 on an M2 Max. Icons. `xtask policy`. MP3 encoder: on one voice sample at 96 kbps at least as close to the original as LAME | Speed on an M1. Listening test by ear. AAC |
 | 1 | Shows, episodes, takes, one file for each input of one device, or two inputs together as a stereo track, levels, markers. Soundboard: what is played becomes part of the take, 60 to 70 ms before the microphone would hear it on a loopback device. Hearing oneself on headphones: about 11 ms by what the devices tell, and 34 ms measured on a loopback device that needs 29 ms by itself; it switches itself off when speakers feed the microphone. `kill -9` during a take: 9.09 s were still there, and the next start brought them back | An hour with 4 microphones. Several devices at once. Mixer. Choosing the headphones in the app: it is the system's output |
 | 2 | Tracks with waveforms, listening, jumping to markers, loudness and peak limiter in the finished file. Cutting, trimming, bringing back, undo, zoom: the recordings stay as they are, and cuts fade over 10 ms. An MP3 from before a change is never offered for publishing. For each microphone: volume, place from left to right, mute, less rumble, noise removal, even loudness. Fades at both ends. One hour with one microphone and all effects finishes in 39 s on an M2 Max. Music: any MP3, M4A, WAV, AIFF, FLAC or OGG as intro, outro, background or jingle; it goes down 14 dB below voices. Every finished file is stereo, 128 kbps at -16 LUFS | Moving parts, cutting one track alone, plugins. Listening tests by ear |
-| 3 | MP3, feed, HTTPS PUT, SFTP, SCP, tested with real servers on this computer. Cover picture: any photo from 1400 x 1400, made square, sent along and named in the feed. Title, author, show, number, notes, cover and chapters inside the MP3, read by ffprobe | Chapters in the feed, hosting services, a real web server, installer |
+| 3 | MP3, feed, HTTPS PUT, SFTP, SCP, tested with real servers on this computer. Cover picture: any photo from 1400 x 1400, made square, sent along and named in the feed. Title, author, show, number, notes, cover and chapters inside the MP3, read by ffprobe | Chapters in the feed, hosting services, a real web server. Installers for macOS, Windows and Linux are signed and out since 0.1.1-alpha |
 
 ## Decided by Dave, 2026-12-29
 
@@ -44,11 +44,13 @@ A phase is done when its exit test passed with printed proof and Dave has tried 
 3. Reused code is copied into this project, with the commit it came from.
 4. Git since 2026-12-29, when Dave asked for it. Finished rounds are committed and pushed regularly.
 5. Every finished file is stereo.
-5. Gold and Corp Blue lead.
-6. Uploads by HTTPS PUT, SFTP and SCP.
+6. Gold and Corp Blue lead.
+7. Uploads by HTTPS PUT, SFTP and SCP.
+8. Video for vloggers and video podcasters, with several cameras for several people: yes, in the order of `VIDEO.md`. The teleprompter
+   comes first: on a second monitor, or on a TV that the system uses as a display.
 
 ## Open
 
-Video for vloggers and video podcasters: see `VIDEO.md`.
+The teleprompter works in a window. Still to be tried: a second monitor, and a TV over AirPlay.
 
 Free, or paid parts later? The online services of phase 5 cost money to run.

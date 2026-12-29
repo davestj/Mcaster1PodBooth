@@ -80,6 +80,9 @@ pub struct EpisodeInfo {
     pub number: u32,
     #[serde(default)]
     pub notes: String,
+    /// For the teleprompter. Listeners never see it.
+    #[serde(default)]
+    pub script: String,
     pub created: ZonedDateTime,
     #[serde(default)]
     pub takes: Vec<Take>,
@@ -322,6 +325,7 @@ impl Show {
             title: title.trim().to_owned(),
             number,
             notes: String::new(),
+            script: String::new(),
             created,
             takes: Vec::new(),
             bare: false,

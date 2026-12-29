@@ -1,5 +1,11 @@
 # What's new in Mcaster1PodBooth
 
+## Not released yet
+
+- Teleprompter: write a script for each episode in Plan, and show it in Record on a second monitor, on a TV that the system uses as a
+  display, or in a window. Speed in words a minute, size of the letters, mirror image, and rolling along with the recording. Space,
+  the arrow keys and remote controls for slides work too.
+
 ## 0.1.1-alpha - 2026-12-29
 
 - Check for updates in Settings, and `--check-updates` on the command line. Nothing about you is sent.

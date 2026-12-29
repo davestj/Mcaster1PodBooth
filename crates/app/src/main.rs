@@ -5,6 +5,7 @@
 mod cover;
 mod icons;
 mod parts;
+mod prompter;
 mod rooms;
 mod state;
 #[cfg(test)]
@@ -27,6 +28,7 @@ Mcaster1PodBooth
   --record <seconds>       record at once, then stop
   --size <width>x<height>
   --screenshot <file.png>  save a picture of the window and quit
+  --prompter <screen>      show the teleprompter there, or in a \"window\"; --screenshot is then a picture of it, unless --room is given
   --check-updates          tell whether there is a newer version
   --version
 
@@ -39,6 +41,7 @@ pub struct Options {
     pub record: Option<f64>,
     pub size: Option<[f32; 2]>,
     pub screenshot: Option<PathBuf>,
+    pub prompter: Option<String>,
 }
 
 fn options() -> Result<Option<Options>, String> {
@@ -75,6 +78,7 @@ fn options() -> Result<Option<Options>, String> {
                 let (w, h) = value.split_once('x').ok_or_else(wrong)?;
                 options.size = Some([w.parse().map_err(|_| wrong())?, h.parse().map_err(|_| wrong())?]);
             }
+            "--prompter" => options.prompter = Some(value),
             "--screenshot" => options.screenshot = Some(value.into()),
             _ => return Err(wrong()),
         }

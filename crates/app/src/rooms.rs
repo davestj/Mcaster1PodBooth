@@ -9,6 +9,7 @@ use podbooth_publish::Method;
 
 use crate::icons::{self, Icon};
 use crate::parts::{self, Touch, dim, field, glass, heading, main_button, within};
+use crate::prompter;
 use crate::state::{Recorder, Room, State};
 use crate::theme::{self, DIM, GAP, GOLD, GREEN, NAVY, RED, RED_TEXT, Size, TEXT};
 
@@ -215,6 +216,66 @@ fn library(ui: &mut Ui, state: &mut State) {
     });
 }
 
+/// Shows the script on another screen, and rolls it.
+fn teleprompter(ui: &mut Ui, state: &mut State) {
+    let words = state.episode().map_or(0, |e| e.info.script.split_whitespace().count());
+    let settings = &mut state.settings.prompter;
+    let prompter = &mut state.prompter;
+    ui.separator();
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut prompter.on, "Teleprompter").on_hover_text("Shows the script of the episode, which you write in Plan");
+        let shown = if settings.screen.is_empty() { "In a window" } else { &settings.screen };
+        let combo = ComboBox::from_id_salt("screen").width(230.0).selected_text(shown.to_owned()).show_ui(ui, |ui| {
+            ui.selectable_value(&mut settings.screen, String::new(), "In a window");
+            for s in &prompter.screens {
+                let here = if s.here { "  ·  this one" } else { "" };
+                let about = format!("{}  ·  {} x {}{here}", s.name, s.pixels.0, s.pixels.1);
+                ui.selectable_value(&mut settings.screen, s.name.clone(), about);
+            }
+        });
+        combo
+            .response
+            .widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::ComboBox, true, "Screen of the teleprompter"));
+        if prompter.on {
+            let mut board = prompter::lock(&prompter.board);
+            let run = board.scroll.running();
+            let (which, word) =
+                if run { (Icon::Pause, "Hold the script (Space)") } else { (Icon::Play, "Roll the script (Space)") };
+            if parts::icon_button(ui, which, icons::SMALL, word, words > 0).clicked() {
+                board.play(!run);
+            }
+            for (word, about, lines) in
+                [("Back", "Four lines up (Page Up)", -4.0), ("Forward", "Four lines down (Page Down)", 4.0)]
+            {
+                if ui.button(word).on_hover_text(about).clicked() {
+                    board.step(lines);
+                }
+            }
+            dim(ui, format!("{} left", parts::time(board.scroll.left().ceil())));
+        }
+    });
+    if !prompter.on {
+        return;
+    }
+    if words == 0 {
+        dim(ui, "This episode has no script yet. Write it in Plan.");
+    }
+    if !settings.screen.is_empty() && prompter.chosen(settings).is_none() {
+        let how = if cfg!(target_os = "macos") {
+            "For a TV: Control Center, Screen Mirroring, choose the TV, then Use As Separate Display."
+        } else {
+            "For a TV, connect it as a second display in the settings of the system."
+        };
+        ui.label(RichText::new(format!("Waiting for {}. {how}", settings.screen)).color(GOLD));
+    }
+    ui.horizontal_wrapped(|ui| {
+        parts::slider(ui, "Words in a minute", &mut settings.speed, 60.0..=240.0, "");
+        parts::slider(ui, "Size of the letters", &mut settings.size, 2.5..=12.0, " %");
+        ui.checkbox(&mut settings.along, "Rolls with the recording");
+        ui.checkbox(&mut settings.mirror, "Mirror").on_hover_text("For a pane of glass in front of the camera");
+    });
+}
+
 /// Sounds to play while recording.
 fn soundboard(ui: &mut Ui, state: &mut State) {
     let clips = state.show().map(|s| s.info.sounds.clone()).unwrap_or_default();
@@ -287,7 +348,8 @@ fn episodes(ui: &mut Ui, state: &mut State) {
         ui.add_space(4.0);
         ui.separator();
         let changed = field(ui, "Title", "", &mut episode.info.title).changed()
-            | parts::lines(ui, "Notes for listeners", 5, &mut episode.info.notes).changed();
+            | parts::lines(ui, "Notes for listeners", 5, &mut episode.info.notes).changed()
+            | parts::lines(ui, "Script for the teleprompter", 6, &mut episode.info.script).changed();
         if changed {
             state.touch();
         }
@@ -302,11 +364,8 @@ fn split(state: &State, size: Size, area: Rect) -> (Rect, Rect) {
     if size == Size::Wide {
         return area.split_left_right_at_x(area.right() - 440.0);
     }
-    let mics = state.levels.len().max(1);
-    let rows = if size == Size::Regular { mics.div_ceil(2) } else { mics };
-    let title = if size == Size::Regular { 92.0 } else { 116.0 };
-    let board = if state.show().is_some_and(|s| !s.info.sounds.is_empty()) { theme::BUTTON + 8.0 } else { 0.0 };
-    let tall = (title + board + rows as f32 * (theme::BUTTON + 8.0)).min(area.height() * 0.42);
+    // As high as what is in it was in the last picture, as long as the timer keeps its place.
+    let tall = state.desk.min(area.height() * 0.6).min((area.height() - 200.0).max(area.height() * 0.42));
     area.split_top_bottom_at_y(area.bottom() - tall)
 }
 
@@ -371,14 +430,20 @@ pub fn record(ui: &mut Ui, state: &mut State, size: Size, area: Rect) {
             })
         })
     });
-    within(ui, "desk", desk, |ui| {
-        ScrollArea::vertical().show(ui, |ui| {
+    let tall = within(ui, "desk", desk, |ui| {
+        let desk = ScrollArea::vertical().show(ui, |ui| {
             glass(ui, |ui| {
                 microphones(ui, state, size);
                 soundboard(ui, state);
+                teleprompter(ui, state);
             })
-        })
+        });
+        desk.content_size.y
     });
+    if (tall - state.desk).abs() > 0.5 {
+        state.desk = tall;
+        ui.ctx().request_repaint();
+    }
 }
 
 fn microphones(ui: &mut Ui, state: &mut State, size: Size) {

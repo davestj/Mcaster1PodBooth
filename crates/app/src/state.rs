@@ -14,6 +14,7 @@ use podbooth_publish::{Secret, Server, Trust};
 use serde::{Deserialize, Serialize};
 
 use crate::cover::Cover;
+use crate::prompter::{self, Prompter};
 use crate::work::{self, Job, Sent, Shipment};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -82,6 +83,7 @@ pub struct Settings {
     /// Whether the microphones are heard while recording, and how loud, in dB.
     pub hear: bool,
     pub hear_gain: f32,
+    pub prompter: prompter::Settings,
 }
 
 impl Default for Settings {
@@ -95,6 +97,7 @@ impl Default for Settings {
             plain: false,
             hear: false,
             hear_gain: 0.0,
+            prompter: prompter::Settings::default(),
         }
     }
 }
@@ -169,6 +172,9 @@ pub struct State {
     pub levels: Vec<Level>,
     /// Stops by itself after so many seconds.
     pub record_for: Option<f64>,
+    pub prompter: Prompter,
+    /// Height of what is below the booth in Record.
+    pub desk: f32,
 
     /// Number of the take that is shown.
     pub take: Option<u32>,
@@ -254,6 +260,8 @@ impl State {
             recorder: Recorder::Off,
             levels: Vec::new(),
             record_for: None,
+            prompter: Prompter::default(),
+            desk: 240.0,
             take: None,
             outlines: Vec::new(),
             outlining: None,
@@ -617,6 +625,7 @@ impl State {
             if let Some(input) = &self.input {
                 input.stop();
                 self.recorder = Recorder::Saving(format);
+                self.roll(false);
             }
             return;
         }
@@ -634,6 +643,14 @@ impl State {
             input.start(parts, self.record_for.map(|s| (s * f64::from(format.rate)) as u64));
             self.recorder = Recorder::Recording(format);
             self.finished = None;
+            self.roll(true);
+        }
+    }
+
+    /// The teleprompter goes along with the recording.
+    fn roll(&self, run: bool) {
+        if self.prompter.on && self.settings.prompter.along {
+            prompter::lock(&self.prompter.board).play(run);
         }
     }
 
@@ -1132,6 +1149,7 @@ impl State {
             || self.painting.is_some()
             || self.importing.is_some()
             || !self.shots.is_empty()
+            || (self.prompter.on && prompter::lock(&self.prompter.board).scroll.running())
     }
 
     /// Loudness for the booth, 0 to 1.

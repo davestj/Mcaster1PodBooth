@@ -349,3 +349,50 @@ fn inputs_become_tracks() {
     // The last input has no partner, so it stays alone.
     assert_eq!(tracks(&mics), [("Mixer".to_owned(), vec![0, 1]), ("Guest".to_owned(), vec![3])]);
 }
+
+#[test]
+fn the_teleprompter_rolls_and_keeps_its_place() {
+    let folder = folder("prompter");
+    let mut harness = window(&folder, 1180.0, 760.0);
+    type_in(&mut harness, "Name of the show", "Friday Night Talk");
+    click(&mut harness, "Create show");
+    type_in(&mut harness, "Title of the new episode", "Pilot");
+    click(&mut harness, "Create episode");
+    let script = "Good evening and welcome to the show. ".repeat(40);
+    state(&mut harness).episodes[0].info.script = script.clone();
+    state(&mut harness).touch();
+    click(&mut harness, "Record");
+    click(&mut harness, "Teleprompter");
+    let board = state(&mut harness).prompter.board.clone();
+    let look = || crate::prompter::lock(&board).clone();
+    let words: Vec<String> =
+        look().lines.iter().flat_map(|l| l.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).collect();
+    assert_eq!(words, script.split_whitespace().collect::<Vec<_>>(), "every word is shown");
+    // 280 words at 130 in a minute, but for the last line.
+    let left = look().scroll.left();
+    assert!((115.0..130.0).contains(&left), "{left}");
+    click(&mut harness, "Roll the script (Space)");
+    assert!(look().scroll.running());
+    click(&mut harness, "Hold the script (Space)");
+    assert!(!look().scroll.running());
+    harness.key_press(egui::Key::PageDown);
+    harness.run_steps(3);
+    let at = look().scroll.now();
+    assert!(at >= 4.0, "{at}");
+    // Larger letters: other lines, the same place in the text.
+    let part = at / look().lines.len() as f64;
+    state(&mut harness).settings.prompter.size = 9.0;
+    harness.run_steps(3);
+    let now = look();
+    assert!((now.scroll.now() / now.lines.len() as f64 - part).abs() < 0.03);
+    // A TV that isn't connected is waited for.
+    state(&mut harness).settings.prompter.screen = "Samsung TV".into();
+    harness.run_steps(3);
+    harness.get_by_label_contains("Waiting for Samsung TV");
+    state(&mut harness).flush();
+    drop(harness);
+    let mut harness = window(&folder, 640.0, 480.0);
+    assert_eq!(state(&mut harness).settings.prompter.screen, "Samsung TV");
+    assert_eq!(state(&mut harness).episode().unwrap().info.script, script);
+    std::fs::remove_dir_all(&folder).unwrap();
+}

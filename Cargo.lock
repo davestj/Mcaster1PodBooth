@@ -3264,6 +3264,8 @@ dependencies = [
  "egui_kittest",
  "image",
  "jiff",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "podbooth-audio",
  "podbooth-codecs",
  "podbooth-core",
@@ -3272,6 +3274,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "winit",
 ]
 
 [[package]]

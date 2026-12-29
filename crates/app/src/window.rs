@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Align2, Color32, Frame, Id, Key, Modal, Rect, RichText, Stroke, Ui, ViewportCommand, vec2};
+use eframe::egui::{self, Align2, Color32, Frame, Id, Key, Modal, Rect, RichText, Stroke, Ui, ViewportCommand, ViewportId, vec2};
 use podbooth_scene::Booth;
 
 use crate::Options;
 use crate::icons::{self, Icon, Icons};
 use crate::parts::{self, within};
+use crate::prompter;
 use crate::rooms;
 use crate::state::{Room, State};
 use crate::theme::{self, DIM, EDGE, GAP, GLASS, GREEN, RED, RED_TEXT, Size, TEXT};
@@ -61,11 +62,16 @@ pub fn run(options: Options) -> Result<(), String> {
             state.room = options.room.unwrap_or_default();
             state.forced_input = options.input;
             state.record_for = options.record;
+            if let Some(screen) = options.prompter {
+                state.prompter.on = true;
+                state.settings.prompter.screen = if screen == "window" { String::new() } else { screen };
+            }
             let mut view = View::new(&cc.egui_ctx, state)?;
             view.scene = true;
             Ok(Box::new(App {
                 view,
                 screenshot: options.screenshot,
+                main: options.room.is_some(),
                 record: options.record,
                 frames: 0,
                 start: Instant::now(),
@@ -81,6 +87,8 @@ pub fn run(options: Options) -> Result<(), String> {
 struct App {
     view: View,
     screenshot: Option<PathBuf>,
+    /// The picture is of this window, not of the teleprompter.
+    main: bool,
     record: Option<f64>,
     frames: u32,
     start: Instant,
@@ -88,7 +96,8 @@ struct App {
 }
 
 impl eframe::App for App {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.view.state.prompter.look(frame.winit_window().map(|w| &**w));
         self.view.logic(ctx);
         if self.screenshot.is_none() {
             return;
@@ -102,21 +111,30 @@ impl eframe::App for App {
             && let Some(path) = self.screenshot.take()
         {
             let (failure, context) = (self.failure.clone(), ctx.clone());
-            ctx.request_screenshot(move |image| {
-                let [width, height] = image.resolution().map(|n| n as u32);
-                let pixels: Vec<u8> = image.pixels().iter().flat_map(|p| p.to_array()).collect();
-                let saved = image::save_buffer(&path, &pixels, width, height, image::ColorType::Rgba8);
-                if let Ok(mut failure) = failure.lock() {
-                    *failure = saved.err().map(|e| format!("{}: {e}", path.display()));
-                }
-                context.send_viewport_cmd(ViewportCommand::Close);
-                context.request_repaint();
-            });
+            let take = move |ctx: &egui::Context| {
+                ctx.request_screenshot(move |image| {
+                    let [width, height] = image.resolution().map(|n| n as u32);
+                    let pixels: Vec<u8> = image.pixels().iter().flat_map(|p| p.to_array()).collect();
+                    let saved = image::save_buffer(&path, &pixels, width, height, image::ColorType::Rgba8);
+                    if let Ok(mut failure) = failure.lock() {
+                        *failure = saved.err().map(|e| format!("{}: {e}", path.display()));
+                    }
+                    context.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+                    context.request_repaint_of(ViewportId::ROOT);
+                })
+            };
+            let prompter = &self.view.state.prompter;
+            if prompter.on && !self.main {
+                *prompter.photo.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(take));
+            } else {
+                take(ctx);
+            }
         }
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.view.ui(ui);
+        self.view.state.prompter.show(ui.ctx(), &self.view.state.settings.prompter);
     }
 
     fn on_exit(&mut self) {
@@ -164,6 +182,9 @@ impl View {
         self.icons.update(ctx);
         let seconds = ctx.input(|i| i.stable_dt).min(0.1);
         self.state.update(seconds);
+        let script = self.state.episode().map(|e| e.info.script.clone()).unwrap_or_default();
+        let on_air = self.state.recording();
+        self.state.prompter.update(ctx, &script, &self.state.settings.prompter, on_air);
         self.keys(ctx);
 
         let still = self.state.settings.still || ctx.global_style().animation_time == 0.0;
@@ -205,6 +226,9 @@ impl View {
                     self.state.press(i);
                 }
             }
+        }
+        if self.state.room == Room::Record && self.state.prompter.on && ctx.memory(|m| m.focused()).is_none() {
+            prompter::lock(&self.state.prompter.board).keys(ctx);
         }
         if self.state.room == Room::Record && pressed(Key::R) {
             self.state.toggle_recording();
