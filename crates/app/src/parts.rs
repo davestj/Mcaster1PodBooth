@@ -9,6 +9,7 @@ use eframe::egui::{
 
 use podbooth_core::{Cue, Marker, Span};
 
+use crate::cameras::{Eye, Sight};
 use crate::cover::Cover;
 use crate::icons::{self, Icon, icon};
 use crate::state::{DETAIL, Level};
@@ -373,6 +374,48 @@ pub fn cover(ui: &mut Ui, cover: Option<&Cover>, waiting: bool, side: f32) {
     });
     Image::from_texture(SizedTexture::new(texture.id(), Vec2::splat(side))).corner_radius(10).paint_at(ui, rect);
     ui.painter().rect_stroke(rect, 10, Stroke::new(1.0, EDGE), StrokeKind::Inside);
+}
+
+/// What a camera sees, or why it sees nothing.
+pub fn camera(ui: &mut Ui, eye: &mut Eye) {
+    let wide = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(vec2(wide, wide * 9.0 / 16.0), Sense::hover());
+    let live = eye.film.as_ref().is_some_and(|f| !f.stopping);
+    let state = if live { "Camera, recording" } else { "Camera" };
+    response.widget_info(|| WidgetInfo::labeled(Role::Image, true, state));
+    ui.painter().rect_filled(rect, 8, theme::WINDOW);
+    let Sight::On(camera) = &eye.sight else {
+        match &eye.trouble {
+            Some(why) => {
+                let label = eframe::egui::Label::new(RichText::new(why).size(theme::SMALL).color(theme::RED_TEXT)).wrap();
+                ui.put(rect.shrink(10.0), label);
+            }
+            None => {
+                ui.put(Rect::from_center_size(rect.center(), Vec2::splat(24.0)), eframe::egui::Spinner::new().color(GOLD));
+            }
+        }
+        return;
+    };
+    let known = eye.shown.as_ref().map_or(0, |(_, n)| *n);
+    if let Some(new) = camera.after(known) {
+        let picture = ColorImage::from_rgba_unmultiplied([new.width, new.height], &new.data);
+        match &mut eye.shown {
+            Some((texture, number)) => {
+                texture.set(picture, TextureOptions::LINEAR);
+                *number = new.number;
+            }
+            shown => *shown = Some((ui.ctx().load_texture("camera", picture, TextureOptions::LINEAR), new.number)),
+        }
+    }
+    if let Some((texture, _)) = &eye.shown {
+        // Upright and square pictures keep their shape.
+        let size = texture.resolution_vec2();
+        let size = size * (rect.width() / size.x).min(rect.height() / size.y);
+        let image = Image::from_texture(SizedTexture::new(texture.id(), size)).corner_radius(8);
+        image.paint_at(ui, Rect::from_center_size(rect.center(), size));
+    }
+    let color = if live { theme::RED } else { EDGE };
+    ui.painter().rect_stroke(rect, 8, Stroke::new(if live { 2.0 } else { 1.0 }, color), StrokeKind::Inside);
 }
 
 pub fn progress(ui: &mut Ui, part: f32, what: &str) {

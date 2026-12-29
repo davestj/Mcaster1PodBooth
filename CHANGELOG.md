@@ -2,6 +2,9 @@
 
 ## Not released yet
 
+- Cameras, on the Mac: record with several at once, an iPhone included. Switch them on in Record, give each a name, and they start and
+  stop with the sound. Each writes a file of its own, which survives a crash up to the last second. If a camera fails, the sound goes
+  on and the camera is tried again. Edit lists the files; cutting them comes next.
 - Smaller text, buttons, fields and icons, so more fits on the screen. Settings still makes everything larger, up to 200 percent.
 - Teleprompters for up to eight people, each with a name, a screen, a letter size and mirroring of their own, all rolling together.
   A paragraph that begins with a name stands out on that person's screen, and anyone can have a script of their own.

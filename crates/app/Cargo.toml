@@ -19,6 +19,7 @@ image.workspace = true
 jiff.workspace = true
 mdns-sd = { version = "0.23", default-features = false }
 podbooth-audio = { path = "../audio" }
+podbooth-camera = { path = "../camera" }
 podbooth-codecs = { path = "../codecs" }
 podbooth-core = { path = "../core" }
 podbooth-publish = { path = "../publish" }

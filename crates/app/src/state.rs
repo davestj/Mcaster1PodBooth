@@ -9,10 +9,11 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use podbooth_audio::{Device, Event, Input, InputFormat, InputSettings, Monitor, Part, Player, Shot, watch_inputs};
 use podbooth_codecs::{Finished, Sound, TakeReader, after_cuts};
-use podbooth_core::{Clip, Cue, Episode, Made, Marker, Show, ShowInfo, Span, Take, load, save};
+use podbooth_core::{Clip, Cue, Episode, Film, Made, Marker, Show, ShowInfo, Span, Take, load, save};
 use podbooth_publish::{Secret, Server, Trust};
 use serde::{Deserialize, Serialize};
 
+use crate::cameras::{self, Cameras, Choice, Eye, Filming, Sight};
 use crate::cover::Cover;
 use crate::prompter::{self, Prompter, Reading};
 use crate::wizard::Wizard;
@@ -85,6 +86,8 @@ pub struct Settings {
     pub hear: bool,
     pub hear_gain: f32,
     pub prompter: prompter::Settings,
+    /// For every camera that was used, by id.
+    pub cameras: BTreeMap<String, Choice>,
 }
 
 impl Default for Settings {
@@ -99,6 +102,7 @@ impl Default for Settings {
             hear: false,
             hear_gain: 0.0,
             prompter: prompter::Settings::default(),
+            cameras: BTreeMap::new(),
         }
     }
 }
@@ -175,6 +179,7 @@ pub struct State {
     pub record_for: Option<f64>,
     pub prompter: Prompter,
     pub wizard: Option<Wizard>,
+    pub cameras: Cameras,
     /// Height of what is below the booth in Record.
     pub desk: f32,
 
@@ -265,6 +270,7 @@ impl State {
             record_for: None,
             prompter: Prompter::default(),
             wizard: None,
+            cameras: Cameras::default(),
             desk: 240.0,
             take: None,
             outlines: Vec::new(),
@@ -610,7 +616,10 @@ impl State {
             return Some("Wait until the episode is finished");
         }
         let none = tracks(self.mics()).is_empty();
+        let looking = self.cameras.found.is_none() && podbooth_camera::WORKS && self.settings.cameras.values().any(|c| c.on);
         match self.recorder {
+            Recorder::Ready(_) if self.cameras.filming() => Some("Saving"),
+            Recorder::Ready(_) if looking || self.cameras.waking() => Some("Getting the cameras ready"),
             Recorder::Ready(_) if none => Some("Switch on a microphone"),
             Recorder::Ready(_) | Recorder::Recording(_) => None,
             Recorder::Saving(_) => Some("Saving"),
@@ -647,6 +656,8 @@ impl State {
             input.start(parts, self.record_for.map(|s| (s * f64::from(format.rate)) as u64));
             self.recorder = Recorder::Recording(format);
             self.finished = None;
+            self.cameras.full = false;
+            self.cameras.eyes.iter_mut().for_each(|e| e.tries = 0);
             self.roll(true);
         }
     }
@@ -740,6 +751,132 @@ impl State {
                     break;
                 }
             }
+        }
+    }
+
+    /// Cameras are on only in Record, and only those the user chose.
+    fn film(&mut self) {
+        let running = matches!(self.recorder, Recorder::Recording(_));
+        if self.room != Room::Record && !self.recording() && !self.cameras.filming() {
+            (self.cameras.watch, self.cameras.found) = (None, None);
+            self.cameras.eyes.drain(..).for_each(|e| cameras::close(e.sight));
+            return;
+        }
+        let watch = self.cameras.watch.get_or_insert_with(podbooth_camera::watch);
+        if let Some(found) = watch.try_iter().last() {
+            for (i, device) in found.iter().enumerate() {
+                // Named like the microphones, so that it's known who is seen when someone talks.
+                let name = if i == 0 { "Host".to_owned() } else { format!("Guest {i}") };
+                self.settings.cameras.entry(device.id.clone()).or_insert(Choice { on: false, name });
+            }
+            self.cameras.found = Some(found);
+        }
+        if !self.recording() && !self.cameras.filming() {
+            let wanted: Vec<_> =
+                self.cameras.found.iter().flatten().map(|d| d.id.clone()).filter(|id| self.settings.cameras[id].on).collect();
+            let (stay, go) = std::mem::take(&mut self.cameras.eyes).into_iter().partition(|e| wanted.contains(&e.id));
+            self.cameras.eyes = stay;
+            Vec::into_iter(go).for_each(|e| cameras::close(e.sight));
+            for id in wanted {
+                if self.cameras.eyes.iter().all(|e| e.id != id) {
+                    self.cameras.eyes.push(Eye::open(&id));
+                }
+            }
+        }
+        if self.cameras.eyes.is_empty() {
+            return;
+        }
+        let folder = self.folder.clone();
+        self.cameras.measure(&folder);
+        if running && self.cameras.tight() && !self.cameras.full {
+            self.cameras.full = true;
+            self.tell("The disk is almost full, so the cameras stopped. The sound is still recorded.", true);
+        }
+        let run = running && !self.cameras.full;
+        let sound = self.input.as_ref().and_then(Input::started);
+        let mut eyes = std::mem::take(&mut self.cameras.eyes);
+        for eye in &mut eyes {
+            self.follow_camera(eye, run, sound);
+        }
+        self.cameras.eyes = eyes;
+    }
+
+    fn follow_camera(&mut self, eye: &mut Eye, run: bool, sound: Option<Instant>) {
+        let name = self.settings.cameras.get(&eye.id).map(|c| c.name.trim().to_owned()).unwrap_or_default();
+        let name = if name.is_empty() { "Camera".to_owned() } else { name };
+        // Where the picture belongs, before anything can go wrong.
+        if let (Sight::On(camera), Some(film)) = (&eye.sight, &mut eye.film)
+            && let (false, Some(picture), Some(sound)) = (film.placed, camera.started(), sound)
+        {
+            film.placed = true;
+            let at = cameras::place(picture, sound);
+            self.change_film(&film.file, |f| f.at = at);
+        }
+        if eye.look() {
+            if let Some(film) = eye.film.take() {
+                self.end_film(&film.file, None);
+            }
+            let why = eye.trouble.clone().unwrap_or_default();
+            self.tell(format!("{name}: {why}. The sound is still recorded, and we try the camera again."), true);
+        }
+        let Sight::On(camera) = &eye.sight else { return };
+        if let Some(done) = camera.finished()
+            && let Some(film) = eye.film.take()
+        {
+            match done {
+                Ok(clip) => {
+                    self.end_film(&film.file, Some(clip.seconds));
+                    if clip.lost > 0 {
+                        self.tell(format!("{name}: {} pictures are missing. The computer was too slow.", clip.lost), true);
+                    }
+                }
+                Err(e) => {
+                    self.end_film(&film.file, None);
+                    self.tell(format!("{name}: {e}. The sound is not affected."), true);
+                }
+            }
+        }
+        if !run {
+            if let Some(film) = eye.film.as_mut().filter(|f| !f.stopping) {
+                film.stopping = true;
+                camera.stop();
+            }
+        } else if eye.free() {
+            eye.tries += 1;
+            let begun = match self.episode.and_then(|i| self.episodes.get_mut(i)) {
+                Some(episode) => episode.begin_film(&name),
+                None => return,
+            };
+            let Some(path) = self.attempt(begun) else { return };
+            let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+            match camera.record(&path) {
+                Ok(()) => eye.film = Some(Filming { file, stopping: false, placed: false }),
+                Err(e) => {
+                    self.end_film(&file, None);
+                    self.tell(format!("{name}: {e}. The sound is not affected."), true);
+                }
+            }
+        }
+    }
+
+    fn change_film(&mut self, file: &str, change: impl FnOnce(&mut Film)) {
+        let take = self.episode.and_then(|i| self.episodes.get_mut(i)).and_then(|e| e.info.takes.last_mut());
+        if let Some(film) = take.and_then(|t| t.films.iter_mut().find(|f| f.file == file)) {
+            change(film);
+            self.touch();
+        }
+    }
+
+    /// Without its length, it stays only if there is something in it.
+    fn end_film(&mut self, file: &str, seconds: Option<f64>) {
+        if let Some(seconds) = seconds {
+            return self.change_film(file, |f| f.seconds = seconds);
+        }
+        let Some(episode) = self.episode.and_then(|i| self.episodes.get_mut(i)) else { return };
+        let empty = std::fs::metadata(episode.folder.join(file)).map_or(0, |m| m.len()) < 50_000;
+        if let (true, Some(take)) = (empty, episode.info.takes.last_mut()) {
+            take.films.retain(|f| f.file != file);
+            self.touch();
         }
     }
 
@@ -1090,6 +1227,7 @@ impl State {
             self.devices = None;
         }
         self.listen(seconds);
+        self.film();
         self.hear();
         self.sounds();
         if let Some(done) = self.importing.as_ref().and_then(Job::poll) {
@@ -1182,12 +1320,14 @@ impl State {
         if let (true, Some(input)) = (self.recording(), &self.input) {
             input.stop();
             let deadline = Instant::now() + Duration::from_secs(4);
-            while self.recording() && Instant::now() < deadline {
+            while (self.recording() || self.cameras.filming()) && Instant::now() < deadline {
                 self.listen(0.0);
+                self.film();
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
         self.input = None;
+        self.cameras.eyes.clear();
         self.touch();
         self.flush();
     }

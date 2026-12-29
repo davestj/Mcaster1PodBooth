@@ -104,6 +104,16 @@ pub(crate) fn clock_nanos() -> i64 {
     EPOCH.get_or_init(Instant::now).elapsed().as_nanos() as i64
 }
 
+/// The moment that belongs to it.
+pub(crate) fn instant(nanos: i64) -> Option<Instant> {
+    let (now, instant) = (clock_nanos(), Instant::now());
+    if nanos <= now {
+        instant.checked_sub(Duration::from_nanos((now - nanos) as u64))
+    } else {
+        instant.checked_add(Duration::from_nanos((nanos - now) as u64))
+    }
+}
+
 /// Find a device by exact id, or by a part of its name; `None` is the default.
 pub(crate) fn find(query: Option<&str>, input: bool) -> Result<cpal::Device> {
     let host = cpal::default_host();

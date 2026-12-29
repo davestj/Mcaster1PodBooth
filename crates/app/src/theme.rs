@@ -55,6 +55,8 @@ pub const MAIN: f32 = 30.0;
 /// A line with two rows of text in a list.
 pub const ROW: f32 = 40.0;
 pub const SLIDER: f32 = 100.0;
+/// Width of the picture of a camera.
+pub const CAMERA: f32 = 190.0;
 /// The bar at the top, and the rooms at the bottom of a small window.
 pub const BAR: f32 = 38.0;
 pub const TABS: f32 = 44.0;

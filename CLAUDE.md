@@ -37,6 +37,9 @@ Standalone podcast studio in Rust. Read `docs/REQUIREMENTS.md`, `docs/DESIGN.md`
 - Tests that need the soundboard to be heard: output to "Loopback Audio", never to the loudspeakers.
 - Never change the sample rate of a device: every other program would hear it.
 
+- `crates/camera` talks to macOS, so it may use `unsafe`. `cargo run --release -p podbooth-camera --example film -- FOLDER SECONDS`
+  records with every camera. It films whoever is there: ask or announce it, don't look at the pictures, and delete the files.
+
 ## Releases
 
 1. Raise the version in `Cargo.toml`, add it to `CHANGELOG.md`, commit and push.

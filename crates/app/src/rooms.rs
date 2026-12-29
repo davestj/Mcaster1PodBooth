@@ -529,6 +529,7 @@ pub fn record(ui: &mut Ui, state: &mut State, size: Size, area: Rect) {
         let desk = ScrollArea::vertical().show(ui, |ui| {
             glass(ui, |ui| {
                 microphones(ui, state, size);
+                cameras(ui, state);
                 soundboard(ui, state);
                 teleprompter(ui, state);
             })
@@ -655,6 +656,78 @@ fn microphones(ui: &mut Ui, state: &mut State, size: Size) {
     }
 }
 
+/// Each camera with its picture. Only where the system has cameras for us.
+fn cameras(ui: &mut Ui, state: &mut State) {
+    if !podbooth_camera::WORKS {
+        return;
+    }
+    let recording = state.recording();
+    ui.horizontal_wrapped(|ui| {
+        heading(ui, "Cameras");
+        match (state.cameras.found.as_deref(), state.cameras.room()) {
+            (None, _) => dim(ui, "Looking for them"),
+            (Some([]), _) => dim(ui, "None found. An iPhone near this Mac works too."),
+            (_, None) => dim(ui, "Switch on whoever should be seen"),
+            (_, Some(room)) => {
+                let (hours, minutes) = (room / 3600, room / 60 % 60);
+                let text = if hours > 0 { format!("{hours} h {minutes} min") } else { format!("{minutes} min") };
+                let color = if hours > 0 { DIM } else { RED_TEXT };
+                ui.label(RichText::new(format!("Room on the disk for {text}")).size(theme::SMALL).color(color))
+            }
+        };
+    });
+    let found = state.cameras.found.clone().unwrap_or_default();
+    ui.with_layout(Layout::left_to_right(Align::Min).with_main_wrap(true), |ui| {
+        for device in &found {
+            let Some(choice) = state.settings.cameras.get_mut(&device.id) else { continue };
+            let eye = state.cameras.eyes.iter_mut().find(|e| e.id == device.id);
+            ui.allocate_ui(vec2(theme::CAMERA, 0.0), |ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(theme::CAMERA);
+                    ui.horizontal(|ui| {
+                        let check = ui.add_enabled(!recording, eframe::egui::Checkbox::without_text(&mut choice.on));
+                        let label = format!("Use {}", device.name);
+                        check.widget_info(|| {
+                            eframe::egui::WidgetInfo::selected(eframe::egui::Role::CheckBox, !recording, choice.on, &label)
+                        });
+                        check.on_hover_text(label);
+                        let edit = eframe::egui::TextEdit::singleline(&mut choice.name)
+                            .desired_width(ui.available_width() - 16.0)
+                            .margin(vec2(7.0, 4.0))
+                            .char_limit(40);
+                        ui.add_enabled(!recording, edit)
+                            .on_hover_text("Who this camera shows. Use the same name as for the microphone.");
+                    });
+                    if let Some(eye) = eye {
+                        parts::camera(ui, eye);
+                    }
+                    ui.add(eframe::egui::Label::new(RichText::new(&device.name).size(theme::SMALL).color(DIM)).truncate());
+                });
+            });
+        }
+    });
+}
+
+/// The films of a take.
+fn films(ui: &mut Ui, state: &State, take: &Take) {
+    if take.films.is_empty() {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        heading(ui, "Cameras");
+        for film in &take.films {
+            let long = if film.seconds > 0.0 { format!("  ·  {}", parts::time(film.seconds)) } else { String::new() };
+            ui.label(RichText::new(format!("{}{long}", film.name)).color(TEXT)).on_hover_text(&film.file);
+        }
+        let folder = state.episode().map(|e| e.folder.clone());
+        if let (true, Some(folder), Some(film)) = (cfg!(target_os = "macos"), folder, take.films.first())
+            && ui.button("Show in Finder").clicked()
+        {
+            let _ = std::process::Command::new("open").arg("-R").arg(folder.join(&film.file)).spawn();
+        }
+    });
+}
+
 pub fn edit(ui: &mut Ui, state: &mut State, area: Rect) {
     within(ui, "edit", area, |ui| {
         ScrollArea::vertical().show(ui, |ui| {
@@ -688,10 +761,12 @@ pub fn edit(ui: &mut Ui, state: &mut State, area: Rect) {
                         }
                     }
                 });
+                films(ui, state, &take);
                 cutting(ui, state, &take);
                 let (count, open) = (take.tracks.len() as f32, area.width() >= 780.0);
                 // Room for the lines below: each voice, the fades, and the markers.
-                let below = if open { 50.0 * (count + 1.0) + 20.0 } else { 0.0 }
+                let below = if take.films.is_empty() { 0.0 } else { theme::BUTTON + 8.0 }
+                    + if open { 50.0 * (count + 1.0) + 20.0 } else { 0.0 }
                     + if take.markers.is_empty() { 0.0 } else { 62.0 }
                     + if take.cues.is_empty() { 0.0 } else { theme::BUTTON + 8.0 };
                 let height = ((area.height() - 256.0 - below) / count - 8.0).clamp(52.0, 200.0);

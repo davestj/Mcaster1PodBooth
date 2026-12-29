@@ -1,8 +1,12 @@
 # Video: vloggers and video podcasters
 
-Evaluation of 2026-12-29. Nothing here is built or decided yet.
+Evaluation of 2026-12-29, approved by Dave the same day.
 
-## Today
+**Built so far, macOS only:** the teleprompter for several people, and recording with several cameras at once, each into a file of its
+own (`crates/camera`, `crates/app/src/cameras.rs`). A film knows its place in the take (`Film::at`), because pictures and sound are timed
+by the same clock of the computer. Still to come: seeing the films in Edit, cutting them, and the finished MP4.
+
+## Before we began
 
 PodBooth has no video at all: no camera, no video track, no video export, and the feed only names `audio/mpeg`. A video show can
 use it for its sound only.

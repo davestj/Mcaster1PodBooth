@@ -124,6 +124,8 @@ pub struct Take {
     #[serde(default)]
     pub cues: Vec<Cue>,
     pub tracks: Vec<Track>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub films: Vec<Film>,
 }
 
 impl Take {
@@ -215,6 +217,20 @@ pub struct Track {
     pub file: String,
     #[serde(default)]
     pub voice: Voice,
+}
+
+/// What a camera recorded, without sound. One that was interrupted continues in another film.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Film {
+    /// Who or what it shows.
+    pub name: String,
+    /// Name of the file in the folder of the episode.
+    pub file: String,
+    /// Where its first picture belongs, in seconds of the take. Slightly before 0 if the camera was faster.
+    pub at: f64,
+    /// 0 if it isn't known, after a crash.
+    pub seconds: f64,
 }
 
 /// How a microphone sounds in the episode. The recording stays as it is.
@@ -362,6 +378,19 @@ impl Episode {
         self.info.takes.push(Take { number, rate, tracks, ..Take::default() });
         self.save()?;
         self.info.takes.last().context("the take was not added")
+    }
+
+    /// A new film of the last take. Its file is still to be written.
+    pub fn begin_film(&mut self, name: &str) -> Result<PathBuf> {
+        let take = self.info.takes.last_mut().context("there is no take")?;
+        let first = format!("take-{:02}-camera-{}", take.number, slug(name));
+        let names = std::iter::once(format!("{first}.mov")).chain((2..).map(|i| format!("{first}-{i}.mov")));
+        let taken = |file: &String| take.films.iter().any(|f| f.file == *file) || self.folder.join(file).exists();
+        let file = names.into_iter().find(|f| !taken(f)).context("there is no free name")?;
+        let path = self.folder.join(&file);
+        take.films.push(Film { name: name.to_owned(), file, ..Film::default() });
+        self.save()?;
+        Ok(path)
     }
 
     pub fn paths(&self, take: &Take) -> Vec<PathBuf> {
@@ -550,6 +579,11 @@ mod tests {
         let mut episode = show.add_episode("E").unwrap();
         fs::write(episode.folder.join("take-01-1-host.wav"), "x").unwrap();
         assert_eq!(episode.begin_take(48_000, &["Host".into()]).unwrap().number, 2);
+        // Two cameras of the same name, and a file nobody knows about.
+        fs::write(episode.folder.join("take-02-camera-host-2.mov"), "x").unwrap();
+        let names = [0, 1].map(|_| episode.begin_film("Host").unwrap().file_name().unwrap().to_owned());
+        assert_eq!(names, ["take-02-camera-host.mov", "take-02-camera-host-3.mov"]);
+        assert_eq!(show.episodes().0, vec![episode], "films are saved");
         fs::remove_dir_all(library).unwrap();
     }
 }

@@ -100,6 +100,8 @@ struct Shared {
     lost: AtomicBool,
     /// When frame 0 of the stream was captured.
     origin: AtomicI64,
+    /// When the first sample of the take was captured. `MAX` until there is one.
+    begun: AtomicI64,
     /// VU and peak of the first two recorded channels.
     levels: [[AtomicU32; 2]; 2],
     /// Highest sample of each of the device's inputs since it was last asked for.
@@ -137,6 +139,7 @@ impl Input {
             callback_frames: AtomicU32::new(0),
             lost: AtomicBool::new(false),
             origin: AtomicI64::new(i64::MAX),
+            begun: AtomicI64::new(i64::MAX),
             levels: Default::default(),
             peaks: std::array::from_fn(|_| AtomicU32::new(0)),
             recorded: AtomicU64::new(0),
@@ -156,6 +159,7 @@ impl Input {
     /// Begin a take, ending by itself after `frames` if given.
     pub fn start(&self, parts: Vec<Part>, frames: Option<u64>) {
         self.shared.recorded.store(0, Relaxed);
+        self.shared.begun.store(i64::MAX, Relaxed);
         self.shared.recording.store(true, Relaxed);
         self.send(Command::Start(parts, frames));
     }
@@ -177,6 +181,12 @@ impl Input {
 
     pub fn wait(&self, time: Duration) -> Result<Event> {
         self.events.recv_timeout(time).context("the sound device did not answer")
+    }
+
+    /// When the first sample of the take that runs was captured.
+    pub fn started(&self) -> Option<Instant> {
+        let begun = self.shared.begun.load(Relaxed);
+        if begun == i64::MAX { None } else { crate::instant(begun) }
     }
 
     pub fn recorded_frames(&self) -> u64 {
@@ -407,10 +417,12 @@ fn work(settings: &InputSettings, orders: &Receiver<Command>, tell: &Sender<Even
                     .with_context(|| format!("creating {}", path.display()))?;
                 files.push(File { writer, path, peaks: vec![0; channels.len()], channels });
             }
+            let started = shared.origin.load(Relaxed) + (read as f64 / rate as f64 * 1e9) as i64;
+            shared.begun.store(started, Relaxed);
             take = Some(Writing {
                 files,
                 left,
-                started: shared.origin.load(Relaxed) + (read as f64 / rate as f64 * 1e9) as i64,
+                started,
                 lost_before: shared.lost_frames.load(Relaxed),
                 xruns_before: shared.xruns.load(Relaxed),
             });
