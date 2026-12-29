@@ -1054,6 +1054,17 @@ impl State {
         });
     }
 
+    /// Whose names are in the video at the white line, and in which of the pictures.
+    pub fn names(&self) -> Vec<(String, (usize, usize))> {
+        let (Some(show), Some(take), Some(sound)) = (self.show(), self.current(), self.sound()) else { return Vec::new() };
+        if !take.pieces().iter().any(|(a, b)| (*a..*b).contains(&self.at)) {
+            return Vec::new();
+        }
+        let at = sound.lead() + after_cuts(&sound.pieces, self.at);
+        let now = work::names(show, take, &sound).into_iter().filter(|c| (c.from..c.to).contains(&at));
+        now.map(|c| (show.info.person(&c.name).0, c.place)).collect()
+    }
+
     /// Lets the cameras follow who talks.
     pub fn follow_voices(&mut self) {
         let outlines = std::mem::take(&mut self.outlines);

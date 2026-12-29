@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Writes the finished video: H.264 and AAC in an MP4, compressed by the chip of the computer.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
@@ -21,14 +21,16 @@ use objc2_core_foundation::CFRetained;
 use objc2_core_media::{CMSampleBuffer, CMTime, CMTimeFlags};
 use objc2_core_video::{
     CVPixelBuffer, CVPixelBufferCreate, CVPixelBufferGetBaseAddressOfPlane, CVPixelBufferGetBytesPerRowOfPlane,
+    CVPixelBufferGetHeight, CVPixelBufferGetHeightOfPlane, CVPixelBufferGetPlaneCount, CVPixelBufferGetWidth,
     CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
     kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
 };
 use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
 
+use crate::compose::{Canvas, Plane, cells};
 use crate::file::{File, Pictures};
 use crate::system::{seconds, words};
-use crate::{FPS, HEIGHT, Movie, Picture, WIDTH, planes};
+use crate::{FPS, HEIGHT, Movie, WIDTH, planes};
 
 /// Bits for each second of the picture.
 const BITS: u32 = 12_000_000;
@@ -73,10 +75,8 @@ fn picture_settings() -> Option<Settings> {
     }
 }
 
-/// Makes a buffer of the system out of a picture of our own.
-fn buffer(picture: &Picture) -> Option<CFRetained<CVPixelBuffer>> {
-    let (luma, chroma) = planes(picture)?;
-    let (width, height) = (picture.width, picture.height);
+/// Makes a buffer of the system out of planes of our own.
+fn buffer((luma, chroma): (&[u8], &[u8]), (width, height): (usize, usize)) -> Option<CFRetained<CVPixelBuffer>> {
     let mut made: *mut CVPixelBuffer = std::ptr::null_mut();
     let kind = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
     // SAFETY: Writes a new buffer to `made`, which we own then.
@@ -154,14 +154,60 @@ impl Sound {
     }
 }
 
-/// Goes through the shots, picture by picture.
-struct Reel<'a> {
-    movie: &'a Movie,
-    shot: Option<usize>,
-    pictures: Option<Pictures>,
+/// Goes through one film, picture by picture.
+struct Strip {
+    pictures: Pictures,
     /// The one that is seen, and the one after it.
     now: Option<CFRetained<CVPixelBuffer>>,
     next: Option<(f64, CFRetained<CVPixelBuffer>)>,
+}
+
+impl Strip {
+    /// The picture that is on at this second of the film.
+    fn at(&mut self, wanted: f64) -> Result<Option<CFRetained<CVPixelBuffer>>, String> {
+        loop {
+            if let Some((_, picture)) = self.next.take_if(|(at, _)| *at <= wanted + 0.25 / f64::from(FPS)) {
+                self.now = Some(picture);
+            }
+            if self.next.is_some() {
+                break;
+            }
+            match self.pictures.image()? {
+                Some(next) => self.next = Some(next),
+                None => break,
+            }
+        }
+        // The first picture of a film may be a little late.
+        Ok(self.now.clone().or_else(|| self.next.as_ref().map(|(_, p)| p.clone())))
+    }
+}
+
+/// Puts a picture of the system into a cell.
+fn put(canvas: &mut Canvas, image: &CVPixelBuffer, cell: [usize; 4], whole: bool) {
+    let flags = CVPixelBufferLockFlags::ReadOnly;
+    // SAFETY: Unlocked at the end, with the same flags.
+    if CVPixelBufferGetPlaneCount(image) != 2 || unsafe { CVPixelBufferLockBaseAddress(image, flags) } != 0 {
+        return;
+    }
+    let plane = |i| {
+        let start = CVPixelBufferGetBaseAddressOfPlane(image, i).cast::<u8>().cast_const();
+        let (row, rows) = (CVPixelBufferGetBytesPerRowOfPlane(image, i), CVPixelBufferGetHeightOfPlane(image, i));
+        // SAFETY: The buffer is locked until after the last use, and the plane has so many rows of so many bytes.
+        (!start.is_null()).then(|| Plane { data: unsafe { std::slice::from_raw_parts(start, row * rows) }, row })
+    };
+    if let (Some(luma), Some(chroma)) = (plane(0), plane(1)) {
+        canvas.put(luma, chroma, (CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image)), cell, whole);
+    }
+    // SAFETY: It was locked above.
+    unsafe { CVPixelBufferUnlockBaseAddress(image, flags) };
+}
+
+/// Goes through the shots.
+struct Reel<'a> {
+    movie: &'a Movie,
+    shot: Option<usize>,
+    strips: Vec<Strip>,
+    last: Option<CFRetained<CVPixelBuffer>>,
     cover: Option<CFRetained<CVPixelBuffer>>,
 }
 
@@ -169,35 +215,42 @@ impl Reel<'_> {
     /// Without a shot, the cover, or else the last picture.
     fn at(&mut self, seconds: f64) -> Result<Option<CFRetained<CVPixelBuffer>>, String> {
         let half = 0.5 / f64::from(FPS);
-        let shot = self.movie.shots.iter().position(|s| (s.from - half..s.to - half).contains(&seconds));
-        if shot != self.shot {
-            (self.shot, self.pictures, self.next) = (shot, None, None);
-        }
-        let Some(shot) = shot.map(|i| &self.movie.shots[i]) else {
+        let index = self.movie.shots.iter().position(|s| (s.from - half..s.to - half).contains(&seconds));
+        let Some(shot) = index.map(|i| &self.movie.shots[i]) else {
+            (self.shot, self.strips) = (None, Vec::new());
             let first = self.movie.shots.first().map_or(0.0, |s| s.from);
             let last = self.movie.shots.last().map_or(0.0, |s| s.to);
             let outside = seconds < first - half || seconds >= last - half;
-            return Ok(self.cover.clone().filter(|_| outside).or_else(|| self.now.clone()));
+            return Ok(self.cover.clone().filter(|_| outside).or_else(|| self.last.clone()));
         };
-        let wanted = (shot.at + seconds - shot.from).max(0.0);
-        if self.pictures.is_none() {
-            self.pictures = Some(File::open(&shot.file)?.whole(wanted)?);
+        let wanted = |at: f64| (at + seconds - shot.from).max(0.0);
+        if index != self.shot {
+            let open = |(file, at): &(PathBuf, f64)| -> Result<Strip, String> {
+                Ok(Strip { pictures: File::open(file)?.whole(wanted(*at))?, now: None, next: None })
+            };
+            self.strips = shot.films.iter().map(open).collect::<Result<_, _>>()?;
+            self.shot = index;
         }
-        // Up to the picture that is on at that moment.
-        loop {
-            if let Some((_, picture)) = self.next.take_if(|(at, _)| *at <= wanted + half / 2.0) {
-                self.now = Some(picture);
-            }
-            if self.next.is_some() {
-                break;
-            }
-            match self.pictures.as_mut().map(Pictures::image).transpose()?.flatten() {
-                Some(next) => self.next = Some(next),
-                None => break,
-            }
+        let mut images = Vec::new();
+        for (strip, (_, at)) in self.strips.iter_mut().zip(&shot.films) {
+            images.push(strip.at(wanted(*at))?);
         }
-        // The first picture of a film may be a little late.
-        Ok(self.now.clone().or_else(|| self.next.as_ref().map(|(_, p)| p.clone())))
+        let named = self.movie.labels.iter().filter(|l| (l.from..l.to).contains(&seconds));
+        let named: Vec<_> = named.collect();
+        if let ([Some(image)], true) = (images.as_slice(), named.is_empty()) {
+            // Nothing to do, so it stays in the chip.
+            self.last = Some(image.clone());
+        } else if images.iter().any(Option::is_some) {
+            let mut canvas = Canvas::black();
+            for (image, cell) in images.iter().zip(cells(images.len())) {
+                if let Some(image) = image {
+                    put(&mut canvas, image, cell, images.len() == 1);
+                }
+            }
+            named.iter().for_each(|l| canvas.name(l, seconds));
+            self.last = buffer((&canvas.luma, &canvas.chroma), (WIDTH, HEIGHT));
+        }
+        Ok(self.last.clone())
     }
 }
 
@@ -245,8 +298,8 @@ fn write(movie: &Movie, out: &Path, progress: &mut dyn FnMut(f32) -> bool) -> Re
         (writer, video, adaptor, audio)
     };
     let sound = Sound::open(&movie.sound)?;
-    let cover = movie.cover.as_ref().and_then(buffer);
-    let mut reel = Reel { movie, shot: None, pictures: None, now: None, next: None, cover };
+    let cover = movie.cover.as_ref().and_then(|c| planes(c).and_then(|(l, r)| buffer((&l, &r), (c.width, c.height))));
+    let mut reel = Reel { movie, shot: None, strips: Vec::new(), last: None, cover };
     let count = (movie.seconds * f64::from(FPS)).ceil() as i64;
     // The next sound and picture, and how far each has come.
     let (mut heard, mut block, mut silent) = (0.0, None, false);

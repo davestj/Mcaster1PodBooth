@@ -4,7 +4,7 @@
 use eframe::egui::{
     Align, Align2, Button, ComboBox, Layout, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
-use podbooth_core::{ShowInfo, Take};
+use podbooth_core::{EVERYONE, ShowInfo, Take};
 use podbooth_publish::Method;
 
 use crate::icons::{self, Icon};
@@ -708,6 +708,51 @@ fn cameras(ui: &mut Ui, state: &mut State) {
     });
 }
 
+/// What viewers read about each person.
+fn names(ui: &mut Ui, state: &mut State, take: &Take) {
+    let Some(show) = state.show_mut().filter(|s| !s.info.nameless) else { return };
+    let mut changed = false;
+    let mut people: Vec<String> = Vec::new();
+    for (_, name) in take.cameras() {
+        if !people.contains(&name) {
+            people.push(name);
+        }
+    }
+    ui.horizontal_wrapped(|ui| {
+        for name in &people {
+            // All of one person stays on one line.
+            ui.allocate_ui(vec2(330.0, theme::BUTTON), |ui| {
+                ui.horizontal(|ui| {
+                    let mut person = show.info.people.iter().find(|p| p.name == *name).cloned().unwrap_or_default();
+                    let hint = |text: &str| RichText::new(text).color(DIM.gamma_multiply(0.7));
+                    let fields = [
+                        (&mut person.title, 130.0, name.as_str(), "Name"),
+                        (&mut person.line, 170.0, "Second line", "Second line"),
+                    ];
+                    let mut typed = false;
+                    for (text, width, empty, what) in fields {
+                        let edit = eframe::egui::TextEdit::singleline(text)
+                            .hint_text(hint(empty))
+                            .desired_width(width)
+                            .margin(vec2(7.0, 4.0))
+                            .char_limit(60);
+                        typed |= ui.add(edit).on_hover_text(format!("{what} of {name} in the video")).changed();
+                    }
+                    if typed {
+                        let (title, line) = (person.title, person.line);
+                        let kept = show.info.person_mut(name);
+                        (kept.title, kept.line) = (title, line);
+                        changed = true;
+                    }
+                });
+            });
+        }
+    });
+    if changed {
+        state.touch();
+    }
+}
+
 /// The films of a take.
 fn films(ui: &mut Ui, state: &mut State, take: &Take) {
     if take.films.is_empty() {
@@ -734,19 +779,32 @@ fn films(ui: &mut Ui, state: &mut State, take: &Take) {
         {
             let _ = std::process::Command::new("open").arg("-R").arg(folder.join(&film.file)).spawn();
         }
+        if let Some(show) = state.show_mut() {
+            let mut names = !show.info.nameless;
+            let about = "Whoever appears in the video gets a name for a few seconds";
+            if ui.checkbox(&mut names, "Names on screen").on_hover_text(about).changed() {
+                show.info.nameless = !names;
+                state.touch();
+            }
+        }
         if several {
             dim(ui, "Click a picture to show it from the white line on");
         }
     });
+    names(ui, state, take);
     let (at, mut chosen) = (state.at, None);
     let seen = take.seen(at).map(str::to_owned);
+    let shown = state.names();
     ui.with_layout(Layout::left_to_right(Align::Min).with_main_wrap(true), |ui| {
         for screen in &mut state.screens {
             // What one shows must not change who the next one is, or a click is lost.
             let on = seen.as_ref() == Some(&screen.camera);
-            if ui.push_id(screen.camera.clone(), |ui| parts::screen(ui, screen, at, on)).inner {
+            if ui.push_id(screen.camera.clone(), |ui| parts::screen(ui, screen, at, on, if on { &shown } else { &[] })).inner {
                 chosen = Some(screen.camera.clone());
             }
+        }
+        if state.screens.len() > 1 && parts::everyone(ui, &state.screens, at, seen.as_deref() == Some(EVERYONE), &shown) {
+            chosen = Some(EVERYONE.to_owned());
         }
     });
     if let Some(camera) = chosen.filter(|c| seen.as_ref() != Some(c)) {
@@ -794,7 +852,7 @@ pub fn edit(ui: &mut Ui, state: &mut State, area: Rect) {
                 cutting(ui, state, &take);
                 let (count, open) = (take.tracks.len() as f32, area.width() >= 780.0);
                 // Room for the lines below: each voice, the fades, and the markers.
-                let below = if take.films.is_empty() { 0.0 } else { theme::BUTTON + theme::CAMERA * 9.0 / 16.0 + 44.0 }
+                let below = if take.films.is_empty() { 0.0 } else { theme::BUTTON * 2.0 + theme::CAMERA * 9.0 / 16.0 + 50.0 }
                     + if open { 50.0 * (count + 1.0) + 20.0 } else { 0.0 }
                     + if take.markers.is_empty() { 0.0 } else { 62.0 }
                     + if take.cues.is_empty() { 0.0 } else { theme::BUTTON + 8.0 };

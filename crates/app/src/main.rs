@@ -6,6 +6,7 @@ mod cameras;
 mod cover;
 mod finder;
 mod icons;
+mod label;
 mod parts;
 mod prompter;
 mod rooms;

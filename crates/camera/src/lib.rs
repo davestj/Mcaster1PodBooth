@@ -86,8 +86,10 @@ mod system {
     }
 }
 
+mod compose;
 mod film;
 
+pub use compose::{cells, middle};
 pub use film::Film;
 
 /// Doesn't switch anything on. `WORKS` is false where this system has no cameras for us yet.
@@ -146,14 +148,23 @@ pub const WIDTH: usize = 1920;
 pub const HEIGHT: usize = 1080;
 pub const FPS: i32 = 30;
 
-/// A part of a film at its place in the finished video, in seconds.
+/// One film, or up to four that are seen together, at their place in the finished video, in seconds.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shot {
     pub from: f64,
     pub to: f64,
-    pub file: PathBuf,
-    /// Second of the film that is seen at `from`.
-    pub at: f64,
+    /// Each film, and the second of it that is seen at `from`.
+    pub films: Vec<(PathBuf, f64)>,
+}
+
+/// A small picture over the video, for a while. `from` and `to` are seconds of the video, `x` and `y` its left upper corner.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Label {
+    pub from: f64,
+    pub to: f64,
+    pub picture: Picture,
+    pub x: usize,
+    pub y: usize,
 }
 
 /// What a finished video is made of.
@@ -167,6 +178,7 @@ pub struct Movie {
     pub shots: Vec<Shot>,
     /// For the time before the first and after the last, in the size of the video.
     pub cover: Option<Picture>,
+    pub labels: Vec<Label>,
 }
 
 /// A finished file.
@@ -284,20 +296,17 @@ fn planes(picture: &Picture) -> Option<(Vec<u8>, Vec<u8>)> {
     }
     let pixel = |x: usize, y: usize| {
         let at = (y * width + x) * 4;
-        [0, 1, 2].map(|c| f32::from(picture.data[at + c]) / 255.0)
+        compose::yuv([picture.data[at], picture.data[at + 1], picture.data[at + 2]])
     };
-    let bright = |[r, g, b]: [f32; 3]| 0.2126 * r + 0.7152 * g + 0.0722 * b;
     let mut luma = Vec::with_capacity(width * height);
     let mut chroma = Vec::with_capacity(width * height / 2);
     for y in 0..height {
-        luma.extend((0..width).map(|x| (16.0 + 219.0 * bright(pixel(x, y))).round() as u8));
+        luma.extend((0..width).map(|x| pixel(x, y)[0].round() as u8));
     }
     for y in (0..height).step_by(2) {
         for x in (0..width).step_by(2) {
             let four = [pixel(x, y), pixel(x + 1, y), pixel(x, y + 1), pixel(x + 1, y + 1)];
-            let mean = [0, 1, 2].map(|c| four.iter().map(|p| p[c]).sum::<f32>() / 4.0);
-            let l = bright(mean);
-            chroma.extend([(mean[2] - l) / 1.8556, (mean[0] - l) / 1.5748].map(|v| (128.0 + 224.0 * v).round() as u8));
+            chroma.extend([1, 2].map(|c| (four.iter().map(|p| p[c]).sum::<f32>() / 4.0).round() as u8));
         }
     }
     Some((luma, chroma))

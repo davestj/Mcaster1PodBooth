@@ -7,7 +7,7 @@ use eframe::egui::{
     load::SizedTexture, pos2, vec2,
 };
 
-use podbooth_core::{Cue, Marker, Span, Take};
+use podbooth_core::{Cue, EVERYONE, Marker, Span, Take};
 
 use crate::cameras::{Eye, Sight};
 use crate::cover::Cover;
@@ -378,7 +378,7 @@ pub fn cover(ui: &mut Ui, cover: Option<&Cover>, waiting: bool, side: f32) {
 }
 
 /// What a camera recorded at this second. A gold frame marks the one that viewers see. True if it was clicked.
-pub fn screen(ui: &mut Ui, screen: &mut Screen, at: f64, seen: bool) -> bool {
+pub fn screen(ui: &mut Ui, screen: &mut Screen, at: f64, seen: bool, names: &[(String, (usize, usize))]) -> bool {
     let size = vec2(theme::CAMERA, theme::CAMERA * 9.0 / 16.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, seen, format!("Show {}", screen.name)));
@@ -401,13 +401,61 @@ pub fn screen(ui: &mut Ui, screen: &mut Screen, at: f64, seen: bool) -> bool {
         let label = eframe::egui::Label::new(RichText::new(why).size(theme::SMALL).color(theme::RED_TEXT)).wrap();
         ui.put(rect.shrink(10.0), label);
     }
-    let tag = ui.painter().layout_no_wrap(screen.name.clone(), theme::heavy(theme::SMALL), TEXT);
+    if let Some((name, _)) = names.first() {
+        caption(ui, rect, name);
+    }
+    frame(ui, rect, &screen.name, seen || response.has_focus(), seen);
+    response.clicked()
+}
+
+/// All cameras together, as viewers would see them.
+pub fn everyone(ui: &mut Ui, screens: &[Screen], at: f64, seen: bool, names: &[(String, (usize, usize))]) -> bool {
+    let size = vec2(theme::CAMERA, theme::CAMERA * 9.0 / 16.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, seen, "Show everyone"));
+    ui.painter().rect_filled(rect, 8, Color32::BLACK);
+    let there: Vec<_> = screens.iter().filter(|s| s.there(at)).take(4).collect();
+    let part = size.x / podbooth_camera::WIDTH as f32;
+    let cells = podbooth_camera::cells(there.len());
+    let place = |[x, y, w, h]: [usize; 4]| {
+        Rect::from_min_size(rect.min + vec2(x as f32, y as f32) * part, vec2(w as f32, h as f32) * part)
+    };
+    for (screen, cell) in there.iter().zip(&cells) {
+        if let Some((texture, ..)) = &screen.shown {
+            let (whole, cell) = (texture.resolution_vec2(), place(*cell));
+            let [x, y, w, h] = podbooth_camera::middle(whole.into(), cell.size().into());
+            let uv = Rect::from_min_size(pos2(x / whole.x, y / whole.y), vec2(w / whole.x, h / whole.y));
+            ui.painter().with_clip_rect(rect.shrink(1.0)).image(texture.id(), cell, uv, Color32::WHITE);
+        }
+    }
+    for (name, (i, count)) in names.iter().filter(|_| seen) {
+        if let Some(cell) = cells.get(*i).filter(|_| *count == cells.len()) {
+            caption(ui, place(*cell), name);
+        }
+    }
+    frame(ui, rect, "Everyone", seen || response.has_focus(), seen);
+    response.clicked()
+}
+
+/// A name of a camera above its picture. Gold if viewers see it.
+fn frame(ui: &Ui, rect: Rect, name: &str, gold: bool, seen: bool) {
+    let tag = ui.painter().layout_no_wrap(name.to_owned(), theme::heavy(theme::SMALL), TEXT);
     let ground = Rect::from_min_size(rect.min + vec2(14.0, 8.0), tag.size()).expand2(vec2(7.0, 3.0));
     ui.painter().rect_filled(ground, 6, NAVY.gamma_multiply(0.9));
     ui.painter().galley(ground.min + vec2(7.0, 3.0), tag, TEXT);
-    let line = if seen { Stroke::new(3.0, GOLD) } else { Stroke::new(1.0, if response.has_focus() { GOLD } else { EDGE }) };
+    let line = Stroke::new(if seen { 3.0 } else { 1.0 }, if gold { GOLD } else { EDGE });
     ui.painter().rect_stroke(rect, 8, line, StrokeKind::Inside);
-    response.clicked()
+}
+
+/// The name that viewers read now, about where they read it.
+fn caption(ui: &Ui, cell: Rect, name: &str) {
+    let paint = ui.painter().with_clip_rect(cell.shrink(3.0));
+    let text = paint.layout_no_wrap(name.to_owned(), theme::heavy(theme::SMALL), TEXT);
+    let size = text.size() + vec2(9.0, 4.0);
+    let ground = Rect::from_min_size(pos2(cell.left() + 8.0, cell.bottom() - 8.0 - size.y), size);
+    paint.rect_filled(ground, 0, NAVY.gamma_multiply(0.9));
+    paint.rect_filled(ground.with_max_x(ground.left() + 2.0), 0, GOLD);
+    paint.galley(ground.min + vec2(6.0, 2.0), text, TEXT);
 }
 
 /// Who is seen when, above the tracks and with the same scale.
@@ -422,13 +470,19 @@ pub fn angles(ui: &mut Ui, take: &Take, (from, to): Span, at: f64) {
     starts.extend(take.angles().iter().map(|a| a.at).filter(|a| *a > 0.0));
     for (i, start) in starts.iter().enumerate() {
         let end = starts.get(i + 1).copied().unwrap_or(take.seconds());
-        let Some(which) = take.seen(*start).and_then(|c| cameras.iter().position(|(id, _)| id == c)) else { continue };
+        let Some(seen) = take.seen(*start) else { continue };
+        let which = cameras.iter().position(|(id, _)| id == seen);
+        if which.is_none() && seen != EVERYONE {
+            continue;
+        }
         let part = Rect::from_x_y_ranges(x_of(*start)..=x_of(end), rect.y_range());
         // Names tell them apart too, not only the colors.
-        let (color, ink) = [(CORP, TEXT), (CYAN, NAVY), (GREEN, NAVY), (theme::RAISED, TEXT)][which % 4];
+        let colors = [(CORP, TEXT), (CYAN, NAVY), (GREEN, NAVY), (theme::RAISED, TEXT)];
+        let (color, ink) = which.map_or((GOLD, NAVY), |w| colors[w % 4]);
+        let name = which.map_or("Everyone", |w| &cameras[w].1);
         paint.rect_filled(part.shrink2(vec2(0.5, 0.0)), 4, color);
         let left = part.left().max(rect.left()) + 6.0;
-        let name = paint.layout_no_wrap(cameras[which].1.clone(), theme::heavy(theme::SMALL), ink);
+        let name = paint.layout_no_wrap(name.to_owned(), theme::heavy(theme::SMALL), ink);
         if left + name.size().x < part.right().min(rect.right()) - 2.0 {
             paint.galley(pos2(left, rect.center().y - name.size().y / 2.0), name, ink);
         }

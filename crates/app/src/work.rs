@@ -7,12 +7,13 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use anyhow::Context;
-use podbooth_camera::{HEIGHT, Movie, Shot, WIDTH};
+use podbooth_camera::{HEIGHT, Label, Movie, Shot, WIDTH};
 use podbooth_codecs::{Chapter, Finished, Sound, Tags, after_cuts};
-use podbooth_core::{Clip, Episode, Published, SOUNDS, Show, Take};
+use podbooth_core::{Caption, Clip, Episode, Published, SOUNDS, Scene, Show, Take, captions};
 use podbooth_publish::{FEED, Failure, Secret, Server, Trust, Upload, check_public, feed, upload};
 
 use crate::cover::Cover;
+use crate::label::Pen;
 
 pub struct Job<T> {
     result: Receiver<T>,
@@ -87,15 +88,16 @@ pub fn film(show: Show, episode: Episode, take: Take) -> Job<anyhow::Result<Fini
         // The system looks at the end of the name to tell what it is.
         let (out, master) = (episode.movie(), episode.movie().with_extension("new.wav"));
         let (mastered, rate) = podbooth_codecs::master(&sound, &master, |p| progress(p * 0.4))?;
-        let place = |s: f64| sound.lead() + after_cuts(&sound.pieces, s);
-        let shots = take.scenes().into_iter().map(|s| {
-            let film = &take.films[s.film];
-            let from = place(s.from);
-            Shot { from, to: from + s.to - s.from, file: episode.folder.join(&film.file), at: s.from - film.at }
+        let shots = shots(&take, &sound);
+        let films = |films: &[usize]| films.iter().map(|i| &take.films[*i]).collect::<Vec<_>>();
+        let labels = labels(&show, &take, &sound);
+        let shots = shots.into_iter().map(|(from, scene)| {
+            let films = films(&scene.films).into_iter().map(|f| (episode.folder.join(&f.file), scene.from - f.at));
+            Shot { from, to: from + scene.to - scene.from, films: films.collect() }
         });
         let cover = &show.info.cover;
         let cover = if cover.is_empty() { None } else { Some(crate::cover::screen(&show.folder, cover, WIDTH, HEIGHT)?) };
-        let movie = Movie { sound: master.clone(), rate, seconds: mastered.seconds, shots: shots.collect(), cover };
+        let movie = Movie { sound: master.clone(), rate, seconds: mastered.seconds, shots: shots.collect(), cover, labels };
         let new = out.with_extension("mp4.new");
         let made = podbooth_camera::make(&movie, &new, &mut |p| progress(0.4 + p * 0.6));
         let _ = std::fs::remove_file(&master);
@@ -104,6 +106,38 @@ pub fn film(show: Show, episode: Episode, take: Take) -> Job<anyhow::Result<Fini
         let bytes = std::fs::metadata(&out)?.len();
         Ok(Finished { path: out, bytes, ..mastered })
     })
+}
+
+/// What viewers see, and where in the video it begins.
+fn shots(take: &Take, sound: &Sound) -> Vec<(f64, Scene)> {
+    let place = |s: f64| sound.lead() + after_cuts(&sound.pieces, s);
+    take.scenes().into_iter().map(|s| (place(s.from), s)).collect()
+}
+
+/// When whose name is in the video.
+pub fn names(show: &Show, take: &Take, sound: &Sound) -> Vec<Caption> {
+    if show.info.nameless {
+        return Vec::new();
+    }
+    let who = |s: &Scene| s.films.iter().map(|i| take.films[*i].name.clone()).collect();
+    let seen: Vec<_> = shots(take, sound).iter().map(|(from, s)| (*from, from + s.to - s.from, who(s))).collect();
+    captions(&seen)
+}
+
+/// The names as pictures, at the lower left of whom they belong to.
+fn labels(show: &Show, take: &Take, sound: &Sound) -> Vec<Label> {
+    let pen = Pen::new();
+    let label = |c: Caption| {
+        let (place, count) = c.place;
+        let [x, y, w, h] = *podbooth_camera::cells(count).get(place)?;
+        // Away from the edge, where players put their buttons.
+        let edge = if count == 1 { 96 } else { 40 };
+        let (title, line) = show.info.person(&c.name);
+        let picture = pen.label(&title, &line, w - edge * 2);
+        let y = y + (h - edge).saturating_sub(picture.height);
+        Some(Label { from: c.from, to: c.to, x: x + edge, y: y / 2 * 2, picture })
+    };
+    names(show, take, sound).into_iter().filter_map(label).collect()
 }
 
 /// The markers that have names, where they are after cutting and with the intro.

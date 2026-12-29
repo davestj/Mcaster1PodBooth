@@ -7,7 +7,7 @@ own (`crates/camera`, `crates/app/src/cameras.rs`). A film knows its place in th
 by the same clock of the computer. Edit shows
 the films, viewers see the camera that was chosen or that follows who talks (`crates/core/src/angles.rs`), and Publish makes the MP4
 (`macos_movie.rs`). A test measures beeps against flashes in the finished file. Not tested: an hour, real people, a real clap.
-Still to come from V1 and V2: importing video files, side by side, names and logo in the picture, uploading the MP4.
+Still to come from V1 and V2: importing video files, a logo in the picture, uploading the MP4.
 
 ## Before we began
 

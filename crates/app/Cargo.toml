@@ -11,9 +11,11 @@ name = "mcaster1podbooth"
 path = "src/main.rs"
 
 [dependencies]
+ab_glyph = "0.2"
 anyhow.workspace = true
 directories.workspace = true
 eframe.workspace = true
+epaint_default_fonts = "0.38"
 getrandom = "0.4"
 image.workspace = true
 jiff.workspace = true

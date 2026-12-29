@@ -5,6 +5,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::Take;
 
+/// Instead of the id of a camera: all of them together.
+pub const EVERYONE: &str = "*";
+/// So many fit into one picture.
+const TOGETHER: usize = 4;
+
 /// From this second of the take on, this camera is seen.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Angle {
@@ -17,8 +22,49 @@ pub struct Angle {
 pub struct Scene {
     pub from: f64,
     pub to: f64,
-    /// Which of [`Take::films`].
-    pub film: usize,
+    /// Which of [`Take::films`]. Several are seen together.
+    pub films: Vec<usize>,
+}
+
+/// A name in the finished video, in its seconds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Caption {
+    pub from: f64,
+    pub to: f64,
+    pub name: String,
+    /// Which of how many that are seen together.
+    pub place: (usize, usize),
+}
+
+/// How long a name stays, and until it is shown again.
+const STAYS: f64 = 5.0;
+const AGAIN: f64 = 300.0;
+/// Nobody can read it in less.
+const READABLE: f64 = 2.0;
+
+/// Names for those who appear: `seen` has from when to when who is in the picture.
+pub fn captions(seen: &[(f64, f64, Vec<String>)]) -> Vec<Caption> {
+    // A cut within one camera doesn't make a new appearance.
+    let mut runs: Vec<(f64, f64, &Vec<String>)> = Vec::new();
+    for (from, to, names) in seen {
+        match runs.last_mut().filter(|r| r.2 == names && from - r.1 < 0.01) {
+            Some(run) => run.1 = *to,
+            None => runs.push((*from, *to, names)),
+        }
+    }
+    let mut all: Vec<Caption> = Vec::new();
+    for (from, to, names) in runs {
+        // Not in the same moment as the picture, which would be too much at once.
+        let from = from + 0.4;
+        let to = to.min(from + STAYS);
+        for (i, name) in names.iter().enumerate() {
+            let last = all.iter().rev().find(|c| c.name == *name);
+            if to - from >= READABLE && last.is_none_or(|c| from - c.to > AGAIN) {
+                all.push(Caption { from, to, name: name.clone(), place: (i, names.len()) });
+            }
+        }
+    }
+    all
 }
 
 /// Seconds that a camera stays at least, when we choose.
@@ -89,12 +135,22 @@ impl Take {
                 let middle = (a + b) / 2.0;
                 let there = |i: &usize| (reach[*i].0..reach[*i].1).contains(&middle);
                 let seen = self.seen(middle);
-                let mut films = (0..self.films.len()).filter(there);
-                let chosen = films.clone().find(|i| seen == Some(self.films[*i].camera.as_str()));
-                let Some(film) = chosen.or_else(|| films.next()) else { continue };
-                match scenes.last_mut().filter(|s| s.film == film && s.to == a) {
+                let mut films: Vec<usize> = (0..self.films.len()).filter(there).collect();
+                if seen == Some(EVERYONE) {
+                    // In the order of the pictures in Edit.
+                    let order = self.cameras();
+                    films.sort_by_key(|i| order.iter().position(|(id, _)| *id == self.films[*i].camera));
+                    films.truncate(TOGETHER);
+                } else {
+                    let chosen = films.iter().find(|i| seen == Some(self.films[**i].camera.as_str())).or(films.first());
+                    films = chosen.copied().into_iter().collect();
+                }
+                if films.is_empty() {
+                    continue;
+                }
+                match scenes.last_mut().filter(|s| s.films == films && s.to == a) {
                     Some(last) => last.to = b,
-                    None => scenes.push(Scene { from: a, to: b, film }),
+                    None => scenes.push(Scene { from: a, to: b, films }),
                 }
             }
         }
@@ -202,8 +258,32 @@ mod tests {
         take.look_at(10.0, "b");
         take.look_at(20.0, "a");
         assert!(take.cut((5.0, 8.0)));
-        let scenes: Vec<_> = take.scenes().iter().map(|s| (s.from, s.to, s.film)).collect();
+        let scenes: Vec<_> = take.scenes().iter().map(|s| (s.from, s.to, s.films[0])).collect();
         assert_eq!(scenes, [(0.0, 5.0, 0), (8.0, 10.0, 0), (10.0, 12.0, 1), (12.0, 14.0, 0), (14.0, 20.0, 2), (20.0, 30.0, 0)]);
+        // Together, whoever is there.
+        take.look_at(9.0, EVERYONE);
+        let scenes: Vec<_> = take.scenes().into_iter().map(|s| (s.from, s.films)).collect();
+        assert_eq!(scenes[1..4], [(8.0, vec![0]), (9.0, vec![0, 1]), (10.0, vec![1])]);
+    }
+
+    #[test]
+    fn names_appear_once_in_a_while() {
+        let one = |n: &str| vec![n.to_owned()];
+        let both = vec!["A".to_owned(), "B".to_owned()];
+        let seen = [
+            (3.0, 4.0, one("A")),
+            // A cut, and the same camera goes on.
+            (4.0, 20.0, one("A")),
+            (20.0, 21.0, one("B")),
+            (21.0, 40.0, one("A")),
+            (40.0, 50.0, both),
+            (50.0, 400.0, one("A")),
+            (400.0, 403.0, one("B")),
+        ];
+        let all: Vec<_> = captions(&seen).into_iter().map(|c| (c.from, c.to, c.name, c.place)).collect();
+        // B was seen too briefly at first, then it was read not long ago.
+        let wanted = [(3.4, 8.4, "A", (0, 1)), (40.4, 45.4, "B", (1, 2)), (400.4, 403.0, "B", (0, 1))];
+        assert_eq!(all, wanted.map(|(a, b, n, p)| (a, b, n.to_owned(), p)));
     }
 
     #[test]

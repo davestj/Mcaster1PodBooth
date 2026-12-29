@@ -535,6 +535,22 @@ fn cameras_are_switched_in_edit() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+/// Makes the video of the last show in a folder, to look at: `FILM=folder cargo test --release -p podbooth-app film_it -- --ignored`
+#[test]
+#[ignore = "needs a folder with a take that has films"]
+fn film_it() {
+    let mut state = State::new(std::env::var_os("FILM").unwrap().into());
+    let begun = std::time::Instant::now();
+    state.make_movie();
+    assert!(state.shooting.is_some());
+    while state.shooting.is_some() {
+        state.update(0.01);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    println!("{:?} in {:.1} s", state.movie, begun.elapsed().as_secs_f64());
+    assert!(state.has_movie(), "{:?}", state.news.map(|n| n.text));
+}
+
 /// Beeps in the sound and flashes in the pictures, at every full second. ffmpeg is not part of the app, so without it
 /// this test says nothing.
 #[cfg(target_os = "macos")]

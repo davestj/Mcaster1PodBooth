@@ -46,6 +46,10 @@ impl Screen {
         self.parts.iter().position(|p| (p.at - LINGER..p.end).contains(&at))
     }
 
+    pub fn there(&self, at: f64) -> bool {
+        self.part(at).is_some()
+    }
+
     pub fn go(&self, at: f64) {
         if let Some(part) = self.part(at).and_then(|i| self.parts.get(i)) {
             part.film.go((at - part.at).max(0.0));

@@ -15,7 +15,7 @@ use jiff::ZonedDateTime;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-pub use angles::{Angle, Scene};
+pub use angles::{Angle, Caption, EVERYONE, Scene, captions};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -34,6 +34,38 @@ pub struct ShowInfo {
     pub music: Music,
     /// For the soundboard, and to choose the music from.
     pub sounds: Vec<Clip>,
+    /// No names in the videos.
+    pub nameless: bool,
+    pub people: Vec<Person>,
+}
+
+impl ShowInfo {
+    /// The two lines that viewers read about someone, by the name in the recordings.
+    pub fn person(&self, name: &str) -> (String, String) {
+        let person = self.people.iter().find(|p| p.name == name);
+        let title = person.map(|p| p.title.trim()).filter(|t| !t.is_empty()).unwrap_or(name);
+        (title.to_owned(), person.map(|p| p.line.trim().to_owned()).unwrap_or_default())
+    }
+
+    pub fn person_mut(&mut self, name: &str) -> &mut Person {
+        let at = self.people.iter().position(|p| p.name == name).unwrap_or_else(|| {
+            self.people.push(Person { name: name.to_owned(), ..Person::default() });
+            self.people.len() - 1
+        });
+        &mut self.people[at]
+    }
+}
+
+/// How someone is introduced in videos.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Person {
+    /// As their camera is named.
+    pub name: String,
+    /// What viewers read instead, if anything.
+    pub title: String,
+    /// Below it, like "Host of the show".
+    pub line: String,
 }
 
 /// Which of the sounds every episode begins and ends with, by file. Empty: none.
@@ -423,7 +455,8 @@ impl Episode {
     }
 
     pub fn movie_recipe(&self, show: &ShowInfo, take: &Take) -> String {
-        hash(&format!("{:?}", ("1080p30", self.recipe(show, take), &take.films, take.angles())))
+        let names = (!show.nameless).then(|| take.cameras().iter().map(|(_, n)| show.person(n)).collect::<Vec<_>>());
+        hash(&format!("{:?}", ("1080p30 with names", self.recipe(show, take), &take.films, take.angles(), names)))
     }
 
     /// Changes with anything that is heard or shown in the MP3.

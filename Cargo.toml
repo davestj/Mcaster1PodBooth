@@ -52,3 +52,7 @@ opt-level = 3
 
 [profile.dev.package.podbooth-audio]
 opt-level = 3
+
+# Works on every pixel, which takes ten times as long otherwise.
+[profile.dev.package.podbooth-camera]
+opt-level = 2
