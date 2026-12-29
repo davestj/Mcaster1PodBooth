@@ -2,6 +2,8 @@
 //! Project tasks. Run with `cargo xtask <command>`.
 #![forbid(unsafe_code)]
 
+mod package;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -15,7 +17,13 @@ const USAGE: &str = "\
 cargo xtask policy              fail if a library builds or links C, apart from the approved ones
 cargo xtask icons               draw the icons again
 cargo xtask originals <folder>  every icon at 2048 x 2048
-cargo xtask app                 Mcaster1PodBooth.app in dist/, for this Mac only: not notarized";
+cargo xtask app                 Mcaster1PodBooth.app in dist/, for this Mac only: not notarized
+
+Signed installers of the present commit, into dist/:
+cargo xtask mac                 DMG and PKG for Apple silicon and Intel, notarized
+cargo xtask windows             setup program, signed with the YubiKey: asks for its PIN
+cargo xtask linux               package for Debian and Ubuntu, built and signed on mc1desktop
+cargo xtask deb                 only the package, unsigned; runs on Linux";
 
 const TARGETS: [&str; 4] = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"];
 
@@ -40,6 +48,11 @@ fn main() -> ExitCode {
         ["icons"] => draw("icons", &root().join("crates/app/assets")),
         ["originals", to] => draw("originals", Path::new(to)),
         ["app"] => app(),
+        ["mac"] => package::mac(),
+        ["windows"] => package::windows(),
+        ["linux"] => package::linux(),
+        ["deb"] => package::deb(),
+        ["sign-one", certificate, file] => package::sign_one(certificate, file),
         _ => Err(USAGE.into()),
     };
     match result {
@@ -120,16 +133,23 @@ fn policy() -> Result<()> {
 
 fn app() -> Result<()> {
     run(Command::new("cargo").args(["build", "--release", "-p", "podbooth-app"]))?;
-    let root = root();
-    let bundle = root.join("dist/Mcaster1PodBooth.app");
+    let app = root().join("dist/Mcaster1PodBooth.app");
+    bundle(&root().join("target/release/mcaster1podbooth"), &app)?;
+    run(Command::new("codesign").args(["--force", "--sign", "-"]).arg(&app))?;
+    println!("{}", app.display());
+    Ok(())
+}
+
+/// The app as macOS wants it, not signed yet.
+fn bundle(program: &Path, bundle: &Path) -> Result<()> {
     let contents = bundle.join("Contents");
     if bundle.exists() {
-        fs::remove_dir_all(&bundle)?;
+        fs::remove_dir_all(bundle)?;
     }
     fs::create_dir_all(contents.join("MacOS"))?;
     fs::create_dir_all(contents.join("Resources"))?;
-    fs::copy(root.join("target/release/mcaster1podbooth"), contents.join("MacOS/mcaster1podbooth"))?;
-    fs::copy(root.join("crates/app/assets/app.icns"), contents.join("Resources/app.icns"))?;
+    fs::copy(program, contents.join("MacOS/mcaster1podbooth"))?;
+    fs::copy(root().join("crates/app/assets/app.icns"), contents.join("Resources/app.icns"))?;
     // Apple wants numbers only.
     let version = env!("CARGO_PKG_VERSION").split('-').next().unwrap_or_default();
     let keys = [
@@ -155,7 +175,5 @@ fn app() -> Result<()> {
     }
     plist += "  <key>NSHighResolutionCapable</key><true/>\n</dict>\n</plist>\n";
     fs::write(contents.join("Info.plist"), plist)?;
-    run(Command::new("codesign").args(["--force", "--sign", "-"]).arg(&bundle))?;
-    println!("{}", bundle.display());
     Ok(())
 }

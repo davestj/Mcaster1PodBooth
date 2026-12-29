@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Mcaster1PodBooth
+GenericName=Podcast Studio
+Comment=Record, edit and publish podcasts
+Exec=mcaster1podbooth
+Icon=mcaster1podbooth
+Terminal=false
+Categories=AudioVideo;Audio;Recorder;AudioVideoEditing;
+Keywords=podcast;record;audio;rss;
