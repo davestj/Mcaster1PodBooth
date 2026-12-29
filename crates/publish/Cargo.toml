@@ -1,0 +1,24 @@
+[package]
+name = "podbooth-publish"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.22"
+jiff.workspace = true
+keyring = "4"
+podbooth-core = { path = "../core" }
+# `ring` is the one approved library that is not Rust. The usual features would bring in a second one, aws-lc.
+russh = { version = "0.67", default-features = false, features = ["ring", "rsa"] }
+russh-sftp = "4"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde.workspace = true
+tokio = { version = "1", features = ["rt", "net", "time", "io-util", "fs", "macros"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+
+[lints]
+workspace = true

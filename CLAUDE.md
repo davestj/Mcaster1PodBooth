@@ -1,0 +1,39 @@
+# Mcaster1PodBooth
+
+Standalone podcast studio in Rust. Read `docs/REQUIREMENTS.md`, `docs/DESIGN.md` and `docs/PLAN.md` first.
+
+## Rules
+
+- 100% Rust, as `docs/REQUIREMENTS.md` defines it. A new exception needs Dave's approval first.
+- Commits and PRs have no Claude/Anthropic attribution. No backup files (`.bak`, `~`, `.orig`).
+- Commit and push only when Dave says so.
+- Nothing is "done" without printed proof: `ffprobe` for sound files, a screenshot for screens, a real upload for publishing.
+- The older apps are read-only references: `../Mcaster1Studio`, `../Mcaster1DSPEncoder` (podcast web studio: branch `origin/linux-dev`).
+- The sound callback does not allocate, lock, log, do I/O or panic.
+- Only the app crate depends on the GUI.
+- Colors, sizes and spacing come from theme tokens, never from values in widget code.
+- A control without an engine behind it is not shown. Nothing is reported as published until the other side confirms it.
+- Every screen works at all three layout sizes before it counts as done.
+- Passwords and tokens stay in the system keychain, and out of files, logs and `Debug`.
+- Source files start with `// SPDX-License-Identifier: GPL-3.0-or-later`.
+- Do not change network settings on any machine unless Dave asks.
+- Mcaster1Studio2 and Mcaster1DSPEncoder2 keep their own podcast plans. Never change them from here.
+- Commit and push only when Dave says so, without any attribution to an AI.
+
+## Working on it
+
+- `crates/app/src/state.rs` is everything the window shows and does, without drawing. `rooms.rs` draws the four rooms.
+- Keep test runs away from real shows: `MC1PODBOOTH_DIR=/some/temp/dir`.
+- A picture without a person: `mcaster1podbooth --room record --size 640x480 --screenshot out.png`. `--input NAME --record SECONDS` records.
+- Test recording without a microphone: `--input "Loopback Audio"` while `say -a "Loopback Audio" "some words"` runs.
+  Mcaster1AudioPipe does not carry sound back on Dave's Mac.
+- `cargo run --release -p podbooth-audio --example probe` lists sound inputs.
+- Icons and booth are in `crates/scene/src/*.wgsl`; after a change to the icons run `cargo xtask icons`.
+- Cuts are seconds of the recording, in `Take::cuts`. `Mix` in `codecs` skips them, for playback and the MP3 alike.
+- `cargo run --release -p podbooth-audio --example cuts` plays a recording with cuts and tells where it is.
+- Each microphone goes through `Chain` in `dsp`, after cutting and before mixing. What was heard in Edit is what the MP3 holds.
+- Anything new that is heard or shown in the MP3 belongs in `Episode::recipe`, or an old MP3 would count as up to date.
+- Never set the size of a device's callbacks while we use that device: macOS locks up or falls silent. `Input` and `Monitor` keep to that, and `State::quiet` holds them back while something plays.
+- Sounds are copied into `sounds/` of the show in stereo at -17 LUFS, which is -20 on each side like a voice. Every finished file is stereo at -16 LUFS and 128 kbps, with the voices in the middle; recordings stay one channel per microphone. `Mix` lays them below the voices; the soundboard only notes a `Cue` in the take, so its sounds can still be moved out later.
+- Tests that need the soundboard to be heard: output to "Loopback Audio", never to the loudspeakers.
+- Never change the sample rate of a device: every other program would hear it.

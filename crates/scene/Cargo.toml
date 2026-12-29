@@ -1,0 +1,17 @@
+[package]
+name = "podbooth-scene"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+eframe.workspace = true
+
+[dev-dependencies]
+image.workspace = true
+pollster.workspace = true
+
+[lints]
+workspace = true

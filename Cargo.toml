@@ -1,0 +1,53 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+default-members = ["crates/app"]
+
+[workspace.package]
+version = "0.1.0-alpha"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+publish = false
+
+# Libraries are added with the crate that first needs them. See docs/REQUIREMENTS.md.
+[workspace.dependencies]
+anyhow = "1"
+cpal = "0.18"
+directories = "6"
+ebur128 = "0.1.11"
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "wgpu", "wayland", "x11"] }
+egui_kittest = { version = "0.38", features = ["eframe"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+jiff = { version = "1", features = ["serde"] }
+pollster = "1"
+rfd = "0.18"
+rtrb = "0.4"
+rusty_mp3 = "1.8"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+
+symphonia = { version = "0.6", default-features = false, features = ["aac", "aiff", "alac", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[profile.release]
+lto = "thin"
+
+# Sound processing is too slow without optimizing, so libraries are always optimized.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package.podbooth-codecs]
+opt-level = 3
+
+[profile.dev.package.podbooth-dsp]
+opt-level = 3
+
+[profile.dev.package.podbooth-audio]
+opt-level = 3

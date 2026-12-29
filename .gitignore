@@ -1,0 +1,12 @@
+/target/
+/dist/
+.DS_Store
+*.log
+*.local.toml
+*.local.md
+
+# Backup files are banned in this project.
+*.bak
+*.bak-*
+*~
+*.orig

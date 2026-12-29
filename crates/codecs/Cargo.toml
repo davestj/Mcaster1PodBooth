@@ -1,0 +1,18 @@
+[package]
+name = "podbooth-codecs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ebur128.workspace = true
+podbooth-core = { path = "../core" }
+podbooth-dsp = { path = "../dsp" }
+rusty_mp3.workspace = true
+symphonia.workspace = true
+
+[lints]
+workspace = true

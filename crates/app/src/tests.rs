@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Clicks through the window without one. No sound device is touched.
+
+use std::path::PathBuf;
+
+use eframe::egui::{self, accesskit::Role, vec2};
+use egui_kittest::{Harness, kittest::Queryable};
+use podbooth_codecs::TakeWriter;
+use podbooth_core::Clip;
+
+use crate::state::{Room, State};
+use crate::window::View;
+
+fn folder(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("podbooth-app-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    folder
+}
+
+fn window(folder: &std::path::Path, width: f32, height: f32) -> Harness<'static, Option<View>> {
+    let folder = folder.to_owned();
+    let draw = move |ui: &mut egui::Ui, view: &mut Option<View>| {
+        let view = view.get_or_insert_with(|| View::new(ui.ctx(), State::new(folder.clone())).unwrap());
+        view.logic(ui.ctx());
+        view.ui(ui);
+    };
+    let mut harness = Harness::builder().with_size(vec2(width, height)).build_ui_state(draw, None);
+    harness.run_steps(4);
+    harness
+}
+
+fn state<'a>(harness: &'a mut Harness<'static, Option<View>>) -> &'a mut State {
+    &mut harness.state_mut().as_mut().unwrap().state
+}
+
+fn type_in(harness: &mut Harness<'static, Option<View>>, name: &str, text: &str) {
+    let field = harness.get_by_role_and_label(Role::TextInput, name);
+    field.focus();
+    field.type_text(text);
+    harness.run_steps(3);
+}
+
+fn click(harness: &mut Harness<'static, Option<View>>, name: &str) {
+    harness.get_by_label(name).click();
+    harness.run_steps(4);
+}
+
+/// A take of two people, one of them interrupted by a crash.
+fn record(state: &mut State, crashed: bool) {
+    let episode = &mut state.episodes[0];
+    let take = episode.begin_take(48_000, &["Host".into(), "Guest 1".into()]).unwrap().clone();
+    for (n, path) in episode.paths(&take).iter().enumerate() {
+        let mut writer = TakeWriter::create(path, 1, 48_000).unwrap();
+        let tone = |i: i32| ((f64::from(i) * 0.03 * (n + 1) as f64).sin() * 900_000.0) as i32;
+        writer.write(&(0..48_000 * 4).map(tone).collect::<Vec<_>>()).unwrap();
+        if crashed { std::mem::forget(writer) } else { assert_eq!(writer.finish().unwrap(), 48_000 * 4) }
+    }
+    if !crashed {
+        let take = episode.info.takes.last_mut().unwrap();
+        (take.frames, take.complete) = (48_000 * 4, true);
+    }
+    episode.save().unwrap();
+}
+
+#[test]
+fn from_nothing_to_an_mp3() {
+    let folder = folder("first");
+    let mut harness = window(&folder, 1180.0, 760.0);
+    type_in(&mut harness, "Name of the show", "Friday Night Talk");
+    click(&mut harness, "Create show");
+    type_in(&mut harness, "Title of the new episode", "Pilot");
+    click(&mut harness, "Create episode");
+    assert_eq!(state(&mut harness).episode().unwrap().info.title, "Pilot");
+    record(state(&mut harness), true);
+    drop(harness);
+
+    // Started again after the crash.
+    let mut harness = window(&folder, 1180.0, 760.0);
+    let news = state(&mut harness).news.as_ref().map(|n| n.text.clone());
+    let take = state(&mut harness).current().unwrap_or_else(|| panic!("{news:?}")).clone();
+    assert!(take.complete && take.seconds() == 4.0, "{take:?}");
+    assert!(state(&mut harness).news.as_ref().unwrap().text.contains("Rescued"));
+    click(&mut harness, "Edit");
+    click(&mut harness, "Set marker (M)");
+    assert_eq!(state(&mut harness).current().unwrap().markers.len(), 1);
+    click(&mut harness, "Publish");
+    click(&mut harness, "Make the MP3");
+    for _ in 0..600 {
+        if state(&mut harness).finished.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        harness.step();
+    }
+    harness.run_steps(4);
+    let done = state(&mut harness).finished.clone().unwrap();
+    assert!((done.loudness - podbooth_codecs::LOUDNESS).abs() < 0.5 && done.peak <= podbooth_codecs::PEAK, "{done:?}");
+    // An MP3 from before a change is not offered for publishing.
+    assert!(state(&mut harness).has_export());
+    click(&mut harness, "Edit");
+    let track = harness.get_by_label("Track Host").rect();
+    let at = |part: f32| egui::pos2(track.left() + track.width() * part, track.center().y);
+    harness.drag_at(at(0.25));
+    harness.hover_at(at(0.4));
+    harness.run_steps(2);
+    harness.drop_at(at(0.5));
+    harness.run_steps(4);
+    let (from, to) = state(&mut harness).selection.unwrap();
+    assert!((from - 1.0).abs() < 0.05 && (to - 2.0).abs() < 0.05, "{from} to {to}");
+    click(&mut harness, "Cut");
+    let kept = state(&mut harness).current().unwrap().kept_seconds();
+    assert!((kept - 3.0).abs() < 0.1, "{kept}");
+    assert!(state(&mut harness).outdated());
+    click(&mut harness, "Undo");
+    assert!(state(&mut harness).has_export());
+    click(&mut harness, "Redo");
+    state(&mut harness).go_to(3.5);
+    click(&mut harness, "Trim end");
+    // Closer, and back again.
+    click(&mut harness, "Zoom in");
+    let (from, to) = state(&mut harness).view;
+    assert!((to - from - 2.0).abs() < 0.001 && (from..=to).contains(&3.5), "{from} to {to}");
+    let bar = harness.get_by_label("Part that is shown").rect();
+    let left = egui::pos2(bar.left() + 1.0, bar.center().y);
+    harness.drag_at(left);
+    harness.drop_at(left);
+    harness.run_steps(4);
+    assert_eq!(state(&mut harness).view, (0.0, 2.0));
+    click(&mut harness, "Zoom out");
+    assert_eq!(state(&mut harness).view, (0.0, 4.0));
+    // A click on what was cut selects it.
+    harness.drag_at(at(0.4));
+    harness.drop_at(at(0.4));
+    harness.run_steps(4);
+    click(&mut harness, "Bring back");
+    let take = state(&mut harness).current().unwrap().clone();
+    assert_eq!(take.cuts(), [(3.5, 4.0)]);
+    // A dragged control is one step to undo.
+    for gain in [1.0, 2.0, 3.0] {
+        state(&mut harness).change("voice 0", |t| {
+            t.tracks[0].voice.gain = gain;
+            true
+        });
+    }
+    click(&mut harness, "Undo");
+    assert_eq!(state(&mut harness).current().unwrap().tracks[0].voice.gain, 0.0);
+    harness.get_all_by_label("Even loudness").next().unwrap().scroll_to_me();
+    harness.run_steps(20);
+    harness.get_all_by_label("Even loudness").next().unwrap().click();
+    harness.run_steps(4);
+    assert!(state(&mut harness).current().unwrap().tracks[0].voice.even);
+    state(&mut harness).markers_mut().unwrap()[0].name = "Hello".into();
+    harness.run_steps(4);
+    click(&mut harness, "Publish");
+    assert!(harness.query_by_label("Publish episode").is_none());
+    click(&mut harness, "Make the MP3");
+    for _ in 0..600 {
+        if state(&mut harness).finishing.is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        harness.step();
+    }
+    harness.run_steps(4);
+    let seconds = state(&mut harness).finished.clone().unwrap().seconds;
+    assert!((seconds - 3.5).abs() < 0.001, "{seconds}");
+    // Without a server nothing goes out, and nothing is called published.
+    click(&mut harness, "Publish episode");
+    assert!(state(&mut harness).news.as_ref().unwrap().bad);
+    assert!(state(&mut harness).episode().unwrap().info.published.is_none());
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Every button and field has to be in the window or in something that scrolls, at every size.
+#[test]
+fn every_room_fits_every_window() {
+    let folder = folder("sizes");
+    let mut harness = window(&folder, 1180.0, 760.0);
+    type_in(&mut harness, "Name of the show", "A show with quite a long name, as people like them");
+    click(&mut harness, "Create show");
+    type_in(&mut harness, "Title of the new episode", "An episode with an even longer title than the show has");
+    click(&mut harness, "Create episode");
+    record(state(&mut harness), false);
+    let names = ["Opening theme with a name that is long", "Applause", "Ding", "Closing", "Phone", "Door"];
+    let clip = |name: &&str| Clip { name: name.to_string(), file: podbooth_core::slug(name), gain: 0.0, seconds: 3.0 };
+    state(&mut harness).show_mut().unwrap().info.sounds = names.iter().map(clip).collect();
+    state(&mut harness).show_mut().unwrap().info.music.intro = podbooth_core::slug(names[0]);
+    state(&mut harness).show_mut().unwrap().save().unwrap();
+    drop(harness);
+    std::thread::scope(|threads| {
+        for size in [(640.0, 480.0), (960.0, 640.0), (1440.0, 900.0), (2560.0, 1440.0)] {
+            let folder = &folder;
+            threads.spawn(move || fits(folder, size.0, size.1));
+        }
+    });
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+fn fits(folder: &std::path::Path, width: f32, height: f32) {
+    for room in [Room::Plan, Room::Edit, Room::Publish] {
+        let mut harness = window(folder, width, height);
+        state(&mut harness).room = room;
+        state(&mut harness).zoom(0.5, 1.0);
+        state(&mut harness).selection = Some((1.0, 2.0));
+        state(&mut harness).go_to(1.0);
+        for i in 0..5 {
+            state(&mut harness).add_cue(i);
+            state(&mut harness).markers_mut().unwrap().push(Default::default());
+        }
+        harness.run_steps(4);
+        state(&mut harness).tell("Something went wrong with a very long explanation. ".repeat(6), true);
+        harness.run_steps(4);
+        let text = harness.get_by_label_contains("very long explanation").rect();
+        let ok = harness.get_by_label("OK").rect();
+        assert!(!text.intersects(ok) && ok.max.x <= width, "{text:?} and {ok:?} at {width}");
+        for name in ["Plan", "Record", "Edit", "Publish", "Settings"] {
+            let rect = harness.get_by_label(name).rect();
+            let inside = rect.min.x >= 0.0 && rect.min.y >= 0.0 && rect.max.x <= width && rect.max.y <= height;
+            assert!(inside, "{name} is at {rect:?} in {room:?} at {width} x {height}");
+        }
+        for node in harness.get_all_by(|n| matches!(n.role(), Role::Button | Role::TextInput | Role::MultilineTextInput)) {
+            let rect = node.rect();
+            assert!(rect.min.x >= 0.0 && rect.max.x <= width, "{node:?} sticks out in {room:?} at {width}");
+        }
+    }
+}
+
+/// Through OpenSSH's own server, which only listens on this computer.
+#[cfg(unix)]
+#[test]
+fn an_episode_goes_to_a_server() {
+    use podbooth_publish::{Method, Server};
+    use std::process::Command;
+
+    let folder = folder("publish");
+    let keys = folder.join("keys");
+    let www = folder.join("www");
+    std::fs::create_dir_all(&keys).unwrap();
+    std::fs::create_dir_all(&www).unwrap();
+    for key in ["host", "user"] {
+        let made = Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-f"]).arg(keys.join(key)).status().unwrap();
+        assert!(made.success());
+    }
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let config = format!(
+        "ListenAddress 127.0.0.1\nPort {port}\nHostKey {0}/host\nPidFile none\nAuthorizedKeysFile {0}/user.pub\n\
+         StrictModes no\nUsePAM no\nPasswordAuthentication no\nSubsystem sftp internal-sftp\n",
+        keys.canonicalize().unwrap().display()
+    );
+    std::fs::write(keys.join("config"), config).unwrap();
+    let mut sshd = Command::new("/usr/sbin/sshd").args(["-D", "-f"]).arg(keys.join("config")).spawn().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    let mut harness = window(&folder, 1180.0, 760.0);
+    type_in(&mut harness, "Name of the show", "Friday Night Talk");
+    click(&mut harness, "Create show");
+    type_in(&mut harness, "Title of the new episode", "Pilot");
+    click(&mut harness, "Create episode");
+    let state = state(&mut harness);
+    record(state, false);
+    state.show_take(Some(1));
+    let wait = |state: &mut State| {
+        for _ in 0..1000 {
+            state.update(0.02);
+            if !state.busy() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("it never ended");
+    };
+    state.markers_mut().unwrap().push(podbooth_core::Marker { at: 1.0, name: "Hello".into() });
+    let photo = folder.join("photo.png");
+    image::RgbImage::from_pixel(1600, 1400, image::Rgb([255, 196, 46])).save(&photo).unwrap();
+    state.choose_cover(photo);
+    wait(state);
+    let cover = state.show().unwrap().info.cover.clone();
+    assert!(state.cover.is_some() && !cover.is_empty());
+    // An intro of 6 seconds, 2 of them below the voice, which talks for 4.
+    let theme = folder.join("Theme.wav");
+    let mut writer = TakeWriter::create(&theme, 1, 44_100).unwrap();
+    writer.write(&(0..44_100 * 6).map(|i| ((f64::from(i) * 0.05).sin() * 3e6) as i32).collect::<Vec<_>>()).unwrap();
+    writer.finish().unwrap();
+    state.add_sounds(vec![theme, folder.join("photo.png")]);
+    while state.importing.is_some() {
+        state.update(0.02);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(state.news.as_ref().unwrap().bad, "a picture is no sound");
+    let show = state.show_mut().unwrap();
+    assert_eq!((show.info.sounds.len(), show.info.sounds[0].name.as_str()), (1, "Theme"));
+    show.info.music.intro = show.info.sounds[0].file.clone();
+    show.info.music.overlap = 2.0;
+    state.make_mp3();
+    wait(state);
+    assert!((state.finished.as_ref().unwrap().seconds - 8.0).abs() < 0.001);
+    let args = ["-v", "error", "-show_streams", "-show_chapters", "-show_format", "-of", "default=nw=1"];
+    if let Ok(probe) = Command::new("ffprobe").args(args).arg(state.episode().unwrap().export()).output() {
+        let text = String::from_utf8(probe.stdout).unwrap() + &String::from_utf8(probe.stderr).unwrap();
+        for line in [
+            "codec_name=mjpeg",
+            "width=1000",
+            "TAG:title=Hello",
+            "start_time=5.000000",
+            "TAG:title=Pilot",
+            "TAG:album=Friday Night Talk",
+        ] {
+            assert!(text.contains(line), "{line} is not in {text}");
+        }
+    }
+    state.server = Server {
+        method: Method::Sftp,
+        address: "127.0.0.1".into(),
+        port,
+        user: std::env::var("USER").unwrap(),
+        folder: www.canonicalize().unwrap().to_str().unwrap().into(),
+        key: Some(keys.join("user")),
+        // Nobody answers there.
+        public_url: "https://127.0.0.1:9/show".into(),
+        authority: None,
+    };
+    state.publish(None);
+    wait(state);
+    let print = state.question.clone().expect("a new server has to be accepted first");
+    assert!(state.episode().unwrap().info.published.is_none());
+    state.publish(Some(print));
+    wait(state);
+    let news = state.news.as_ref().unwrap();
+    assert!(!news.bad, "{}", news.text);
+    assert_eq!(std::fs::read(www.join("001-pilot.mp3")).unwrap(), std::fs::read(state.episode().unwrap().export()).unwrap());
+    let feed = std::fs::read_to_string(www.join("feed.xml")).unwrap();
+    assert!(feed.contains("https://127.0.0.1:9/show/001-pilot.mp3"), "{feed}");
+    assert!(state.episode().unwrap().info.published.is_some());
+    assert!(feed.contains(&format!("<itunes:image href=\"https://127.0.0.1:9/show/{cover}\"/>")), "{feed}");
+    let sent = image::open(www.join(&cover)).unwrap();
+    assert_eq!((sent.width(), sent.height()), (1400, 1400));
+    // It arrived, but listeners can't get it, and that is said.
+    assert!(matches!(&state.public, Some(Err(_))));
+    let _ = sshd.kill();
+    let _ = sshd.wait();
+    std::fs::remove_dir_all(folder).unwrap();
+}

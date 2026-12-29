@@ -1,0 +1,918 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The four rooms. Each has one main button and works in all three layouts.
+
+use eframe::egui::{
+    Align, Align2, Button, ComboBox, Layout, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+};
+use podbooth_core::{ShowInfo, Take};
+use podbooth_publish::Method;
+
+use crate::icons::{self, Icon};
+use crate::parts::{self, Touch, dim, field, glass, heading, main_button, within};
+use crate::state::{Recorder, Room, State};
+use crate::theme::{self, DIM, GAP, GOLD, GREEN, NAVY, RED, RED_TEXT, Size, TEXT};
+
+pub fn plan(ui: &mut Ui, state: &mut State, size: Size, area: Rect) {
+    if size == Size::Compact {
+        within(ui, "plan", area, |ui| {
+            ScrollArea::vertical().show(ui, |ui| {
+                shows(ui, state);
+                ui.add_space(GAP);
+                episodes(ui, state);
+                ui.add_space(GAP);
+                library(ui, state);
+            })
+        });
+        return;
+    }
+    let left = if size == Size::Wide { 420.0 } else { 330.0 };
+    let (a, b) = area.split_left_right_at_x(area.left() + left);
+    within(ui, "shows", a.with_max_x(a.right() - GAP), |ui| {
+        ScrollArea::vertical().show(ui, |ui| {
+            shows(ui, state);
+            ui.add_space(GAP);
+            library(ui, state);
+        })
+    });
+    within(ui, "episodes", b, |ui| ScrollArea::vertical().show(ui, |ui| episodes(ui, state)));
+}
+
+/// A line in a list, with a second one below it.
+fn row(ui: &mut Ui, title: &str, about: &str, chosen: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
+    response.widget_info(|| eframe::egui::WidgetInfo::selected(eframe::egui::Role::ListBoxOption, true, chosen, title));
+    let paint = ui.painter().with_clip_rect(rect);
+    let fill = if chosen { theme::CORP } else { theme::RAISED.gamma_multiply(0.7) };
+    let line = if chosen || response.hovered() || response.has_focus() { GOLD } else { theme::EDGE };
+    paint.rect(rect, 10, fill, Stroke::new(1.0, line), StrokeKind::Inside);
+    let second = if chosen { eframe::egui::Color32::WHITE } else { DIM };
+    paint.text(rect.min + vec2(14.0, 9.0), Align2::LEFT_TOP, title, theme::heavy(theme::BODY), TEXT);
+    paint.text(rect.min + vec2(14.0, 31.0), Align2::LEFT_TOP, about, eframe::egui::FontId::proportional(theme::SMALL), second);
+    response.clicked()
+}
+
+fn shows(ui: &mut Ui, state: &mut State) {
+    glass(ui, |ui| {
+        if let Some(info) = &mut state.new_show {
+            ui.horizontal(|ui| {
+                ui.add(icons::icon(ui.ctx(), Icon::Show, icons::LARGE));
+                heading(ui, if state.shows.is_empty() { "Your first show" } else { "New show" });
+            });
+            let name = field(ui, "Name of the show", "Friday Night Talk", &mut info.title);
+            field(ui, "Who makes it", "Your name", &mut info.author);
+            let typed = !info.title.trim().is_empty();
+            let enter = name.lost_focus() && ui.input(|i| i.key_pressed(eframe::egui::Key::Enter));
+            ui.horizontal(|ui| {
+                if main_button(ui, "Create show", typed).clicked() || (enter && typed) {
+                    state.create_show();
+                } else if !state.shows.is_empty() && ui.button("Cancel").clicked() {
+                    state.new_show = None;
+                }
+            });
+            return;
+        }
+        heading(ui, "Shows");
+        let mut open = None;
+        for (i, show) in state.shows.iter().enumerate() {
+            if row(ui, &show.info.title, &show.info.author, state.show == Some(i)) {
+                open = Some(i);
+            }
+        }
+        if let Some(i) = open {
+            state.open_show(i);
+        }
+        if ui.button("New show").clicked() {
+            state.new_show = Some(ShowInfo::default());
+        }
+        let Some(show) = state.show.and_then(|i| state.shows.get_mut(i)) else { return };
+        ui.add_space(4.0);
+        let mut choose = false;
+        ui.horizontal(|ui| {
+            parts::cover(ui, state.cover.as_ref(), state.new_cover, 96.0);
+            ui.vertical(|ui| {
+                let words = if show.info.cover.is_empty() { "Choose a cover" } else { "Change the cover" };
+                choose = ui.add_enabled(!state.new_cover, Button::new(words)).clicked();
+                dim(ui, "A photo of at least 1400 x 1400. The middle is used.");
+            });
+        });
+        let info = &mut show.info;
+        let changed = ui
+            .collapsing("About this show", |ui| {
+                field(ui, "Name", "", &mut info.title).changed()
+                    | field(ui, "Who makes it", "", &mut info.author).changed()
+                    | parts::lines(ui, "What it is about", 3, &mut info.description).changed()
+                    | field(ui, "Language", "en-us", &mut info.language).changed()
+                    | field(ui, "Email for directories (public)", "", &mut info.email).changed()
+                    | field(ui, "Website", "https://", &mut info.website).changed()
+                    | ui.checkbox(&mut info.explicit, "Explicit content").changed()
+            })
+            .body_returned
+            .unwrap_or(false);
+        if changed {
+            state.touch();
+        }
+        if choose && let Some(file) = rfd::FileDialog::new().add_filter("Pictures", &["jpg", "jpeg", "png"]).pick_file() {
+            state.choose_cover(file);
+        }
+    });
+}
+
+const ROLES: [&str; 4] = ["Soundboard", "Intro", "Outro", "Background"];
+
+/// Music and jingles of the show.
+fn library(ui: &mut Ui, state: &mut State) {
+    if state.show.is_none() || state.new_show.is_some() {
+        return;
+    }
+    glass(ui, |ui| {
+        heading(ui, "Music and sounds");
+        dim(ui, "Intro, outro and background play in every episode, and go down while someone talks.");
+        let playing: Vec<bool> =
+            state.show().map(|s| s.info.sounds.iter().map(|c| state.heard(&c.file)).collect()).unwrap_or_default();
+        let recording = state.recording();
+        let (mut press, mut remove, mut changed) = (None, None, false);
+        let Some(show) = state.show_mut() else { return };
+        let music = &mut show.info.music;
+        for (i, clip) in show.info.sounds.iter_mut().enumerate() {
+            ui.push_id(i, |ui| {
+                ui.separator();
+                ui.horizontal(|ui| {
+                    let on = playing.get(i).copied().unwrap_or(false);
+                    let (which, word) = if on { (Icon::Stop, "Stop") } else { (Icon::Play, "Play") };
+                    if parts::icon_button(ui, which, icons::SMALL, &format!("{word} {}", clip.name), !recording).clicked() {
+                        press = Some(i);
+                    }
+                    let edit = eframe::egui::TextEdit::singleline(&mut clip.name)
+                        .desired_width(ui.available_width() - 72.0)
+                        .margin(vec2(8.0, 7.0))
+                        .char_limit(60);
+                    let label = dim(ui, parts::time(clip.seconds)).on_hover_text("Length");
+                    changed |= ui.add(edit).labelled_by(label.id).changed();
+                });
+                ui.horizontal(|ui| {
+                    let mine = [&music.intro, &music.outro, &music.background].iter().position(|f| **f == clip.file);
+                    let mut role = mine.map_or(0, |r| r + 1);
+                    let combo = ComboBox::from_id_salt("role").width(118.0).selected_text(ROLES[role]).show_ui(ui, |ui| {
+                        for (r, name) in ROLES.iter().enumerate() {
+                            ui.selectable_value(&mut role, r, *name);
+                        }
+                    });
+                    let words = format!("Use of {}", clip.name);
+                    combo.response.widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::ComboBox, true, &words));
+                    if role != mine.map_or(0, |r| r + 1) {
+                        let mut places = [&mut music.intro, &mut music.outro, &mut music.background];
+                        places.iter_mut().filter(|f| ***f == clip.file).for_each(|f| f.clear());
+                        if let Some(place) = role.checked_sub(1) {
+                            places[place].clone_from(&clip.file);
+                            // Music below a voice all the time has to be quieter than one that opens a show.
+                            if role == 3 && clip.gain == 0.0 {
+                                clip.gain = -8.0;
+                            }
+                        }
+                        changed = true;
+                    }
+                    changed |= parts::volume(ui, &clip.name, &mut clip.gain);
+                    let button = ui.button("X").on_hover_text("Take this sound off the list");
+                    let name = format!("Remove {}", clip.name);
+                    button.widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::Button, true, &name));
+                    if button.clicked() {
+                        remove = Some(i);
+                    }
+                });
+            });
+        }
+        if let Some(i) = remove {
+            let clip = show.info.sounds.remove(i);
+            for place in [&mut music.intro, &mut music.outro, &mut music.background] {
+                if *place == clip.file {
+                    place.clear();
+                }
+            }
+            changed = true;
+        }
+        if !music.intro.is_empty() || !music.outro.is_empty() {
+            let mut overlap = music.overlap as f32;
+            if parts::slider(ui, "Talk over the music for", &mut overlap, 0.0..=15.0, " s") {
+                music.overlap = f64::from(overlap);
+                changed = true;
+            }
+        }
+        if changed {
+            state.touch();
+        }
+        if let Some(i) = press {
+            state.press(i);
+        }
+        if let Some(job) = &state.importing {
+            parts::progress(ui, job.part(), "Adding sounds");
+        } else if ui.button("Add sounds").clicked()
+            && let Some(files) = rfd::FileDialog::new()
+                .add_filter("Sound", &["mp3", "m4a", "aac", "wav", "aif", "aiff", "flac", "ogg"])
+                .pick_files()
+        {
+            state.add_sounds(files);
+        }
+    });
+}
+
+/// Sounds to play while recording.
+fn soundboard(ui: &mut Ui, state: &mut State) {
+    let clips = state.show().map(|s| s.info.sounds.clone()).unwrap_or_default();
+    if clips.is_empty() {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        dim(ui, "Sounds")
+            .on_hover_text("They become part of the take. With loudspeakers the microphones hear them too, so use headphones.");
+        for (i, clip) in clips.iter().enumerate() {
+            let on = state.heard(&clip.file);
+            let words = RichText::new(&clip.name).color(if on { NAVY } else { eframe::egui::Color32::WHITE });
+            let button = Button::new(words).fill(if on { GOLD } else { theme::RAISED }).selected(on);
+            let button = ui.add(button);
+            let button = if i < 12 { button.on_hover_text(format!("F{}", i + 1)) } else { button };
+            if button.clicked() {
+                state.press(i);
+            }
+        }
+    });
+}
+
+fn episodes(ui: &mut Ui, state: &mut State) {
+    if state.show.is_none() {
+        return;
+    }
+    glass(ui, |ui| {
+        heading(ui, "Episodes");
+        if let Some(title) = &mut state.new_episode {
+            let name = field(ui, "Title of the new episode", "Pilot", title);
+            let typed = !title.trim().is_empty();
+            let enter = name.lost_focus() && ui.input(|i| i.key_pressed(eframe::egui::Key::Enter));
+            ui.horizontal(|ui| {
+                if main_button(ui, "Create episode", typed).clicked() || (enter && typed) {
+                    state.create_episode();
+                } else if !state.episodes.is_empty() && ui.button("Cancel").clicked() {
+                    state.new_episode = None;
+                }
+            });
+        } else if state.episodes.is_empty() {
+            dim(ui, "No episodes yet.");
+            if main_button(ui, "New episode", true).clicked() {
+                state.new_episode = Some(String::new());
+            }
+        } else if ui.button("New episode").clicked() {
+            state.new_episode = Some(String::new());
+        }
+        let mut open = None;
+        let show = state.show.and_then(|i| state.shows.get(i)).map(|s| &s.info);
+        for (i, episode) in state.episodes.iter().enumerate() {
+            let info = &episode.info;
+            let takes = info.takes.len();
+            let step = match () {
+                () if info.published.is_some() => "Published".to_owned(),
+                () if info.takes.iter().any(|t| show.is_some_and(|s| episode.is_made_from(s, t))) => {
+                    "Ready to publish".to_owned()
+                }
+                () if takes > 0 => format!("{takes} {}", if takes == 1 { "take" } else { "takes" }),
+                () => "Nothing recorded yet".to_owned(),
+            };
+            let about = format!("Episode {}  ·  {step}  ·  {}", info.number, info.created.strftime("%B %-d, %Y"));
+            if row(ui, &info.title, &about, state.episode == Some(i)) {
+                open = Some(i);
+            }
+        }
+        if let Some(i) = open {
+            state.open_episode(i);
+        }
+        let Some(episode) = state.episode.and_then(|i| state.episodes.get_mut(i)) else { return };
+        ui.add_space(4.0);
+        ui.separator();
+        let changed = field(ui, "Title", "", &mut episode.info.title).changed()
+            | parts::lines(ui, "Notes for listeners", 5, &mut episode.info.notes).changed();
+        if changed {
+            state.touch();
+        }
+        if state.new_episode.is_none() && main_button(ui, "Go to Record", true).clicked() {
+            state.room = Room::Record;
+        }
+    });
+}
+
+/// The booth and the microphones below or beside it.
+fn split(state: &State, size: Size, area: Rect) -> (Rect, Rect) {
+    if size == Size::Wide {
+        return area.split_left_right_at_x(area.right() - 440.0);
+    }
+    let mics = state.levels.len().max(1);
+    let rows = if size == Size::Regular { mics.div_ceil(2) } else { mics };
+    let title = if size == Size::Regular { 92.0 } else { 116.0 };
+    let board = if state.show().is_some_and(|s| !s.info.sounds.is_empty()) { theme::BUTTON + 8.0 } else { 0.0 };
+    let tall = (title + board + rows as f32 * (theme::BUTTON + 8.0)).min(area.height() * 0.42);
+    area.split_top_bottom_at_y(area.bottom() - tall)
+}
+
+/// Where the microphone of the booth stands in Record: middle and height.
+pub fn stage(state: &State, size: Size, area: Rect) -> (eframe::egui::Pos2, f32) {
+    let (stage, _) = split(state, size, area);
+    let height = (stage.height() * 0.92).clamp(120.0, 640.0);
+    // To the left, so that the timer has room beside it.
+    let x = if stage.width() > 700.0 { stage.left() + stage.width() * 0.29 } else { stage.left() + stage.width() * 0.2 };
+    (pos2(x, stage.center().y), height)
+}
+
+pub fn record(ui: &mut Ui, state: &mut State, size: Size, area: Rect) {
+    let on_air = matches!(state.recorder, Recorder::Recording(_));
+    let (stage, desk) = split(state, size, area);
+    let from = if stage.width() > 700.0 { 0.5 } else { 0.38 };
+    let tall = stage.height().min(300.0);
+    let box_ = Rect::from_min_max(
+        pos2(stage.left() + stage.width() * from, stage.center().y - tall / 2.0),
+        pos2((stage.left() + stage.width() * from + 420.0).min(stage.right()), stage.center().y + tall / 2.0),
+    );
+    let low = tall < 250.0;
+    within(ui, "timer", box_.shrink2(vec2(0.0, if low { 4.0 } else { 8.0 })), |ui| {
+        glass(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.spacing_mut().item_spacing.y = if low { 3.0 } else { 8.0 };
+                let (word, color) = match &state.recorder {
+                    Recorder::Recording(_) => ("REC", RED_TEXT),
+                    Recorder::Saving(_) => ("SAVING", GOLD),
+                    Recorder::Ready(_) => ("READY", GREEN),
+                    Recorder::Broken(_) => ("NO MICROPHONE", RED_TEXT),
+                    Recorder::Off | Recorder::Opening => ("ONE MOMENT", DIM),
+                };
+                let lamp = ui.label(RichText::new(word).font(theme::heavy(theme::BODY)).color(color));
+                if on_air {
+                    ui.painter().circle_filled(lamp.rect.left_center() - vec2(12.0, 0.0), 5.0, RED);
+                }
+                let clock = RichText::new(parts::time(state.seconds())).monospace().size(if low { 48.0 } else { 60.0 });
+                ui.label(clock.color(TEXT));
+                let obstacle = state.obstacle();
+                let (which, name) = if on_air { (Icon::Stop, "Stop (R)") } else { (Icon::Record, "Record (R)") };
+                let side = if low { icons::LARGE } else { icons::HUGE };
+                if parts::icon_button(ui, which, side, name, obstacle.is_none()).clicked() {
+                    state.toggle_recording();
+                }
+                match obstacle {
+                    Some(why) => dim(ui, why),
+                    None if on_air => {
+                        let n = state.markers();
+                        let text = if n == 0 { "Set marker (M)".to_owned() } else { format!("Set marker (M)  ·  {n}") };
+                        let button = ui.button(text);
+                        if button.clicked() {
+                            state.add_marker();
+                        }
+                        button
+                    }
+                    None => {
+                        let title = state.episode().map(|e| e.info.title.clone()).unwrap_or_default();
+                        dim(ui, title)
+                    }
+                };
+            })
+        })
+    });
+    within(ui, "desk", desk, |ui| {
+        ScrollArea::vertical().show(ui, |ui| {
+            glass(ui, |ui| {
+                microphones(ui, state, size);
+                soundboard(ui, state);
+            })
+        })
+    });
+}
+
+fn microphones(ui: &mut Ui, state: &mut State, size: Size) {
+    let recording = state.recording();
+    ui.horizontal_wrapped(|ui| {
+        heading(ui, "Microphones");
+        let current = state.format().map(|f| f.device.clone());
+        let shown = current.clone().unwrap_or_else(|| "Choose an input".to_owned());
+        let mut choice = None;
+        ui.add_enabled_ui(!recording, |ui| {
+            let combo = ComboBox::from_id_salt("input").width(230.0).selected_text(shown).show_ui(ui, |ui| {
+                if ui.selectable_label(state.settings.input.is_none(), "The system's choice").clicked() {
+                    choice = Some(None);
+                }
+                for d in &state.inputs {
+                    let count = if d.channels == 1 { "1 input".to_owned() } else { format!("{} inputs", d.channels) };
+                    if ui.selectable_label(current.as_ref() == Some(&d.name), format!("{}  ·  {count}", d.name)).clicked() {
+                        choice = Some(Some(d.id.clone()));
+                    }
+                }
+            });
+            combo
+                .response
+                .widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::ComboBox, !recording, "Sound input"));
+        });
+        if let Some(id) = choice {
+            state.choose_input(id);
+        }
+        if let Some(f) = state.format() {
+            dim(ui, format!("{} kHz  ·  24 bit", f64::from(f.rate) / 1000.0));
+        }
+    });
+    if state.format().is_none() {
+        if let Recorder::Broken(why) = &state.recorder {
+            ui.label(RichText::new(why).color(RED_TEXT));
+            if ui.button("Try again").clicked() {
+                state.choose_input(state.settings.input.clone());
+            }
+        }
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut state.settings.hear, "Hear yourself")
+            .on_hover_text("Plays the microphones on your headphones. With speakers it would howl.");
+        if let Some(delay) = state.hearing() {
+            parts::slider(ui, "Volume in your headphones", &mut state.settings.hear_gain, -30.0..=12.0, " dB");
+            let late = delay > 0.05;
+            let more = if late { "  ·  headphones with a cable are faster" } else { "" };
+            dim(ui, format!("Delay {:.0} ms{more}", delay * 1000.0));
+        }
+    });
+    let levels = state.levels.clone();
+    let columns = if size == Size::Regular && levels.len() > 1 { 2 } else { 1 };
+    let mics = state.mics();
+    let count = mics.len();
+    let mut pairs: Vec<_> = mics.iter_mut().zip(&levels).enumerate().collect();
+    for line in pairs.chunks_mut(columns) {
+        ui.columns(columns, |uis| {
+            for (ui, (i, (mic, level))) in uis.iter_mut().zip(line) {
+                ui.horizontal(|ui| {
+                    if count > 1 {
+                        let name = format!("Record input {}", *i + 1);
+                        let check = ui.add_enabled(!recording, eframe::egui::Checkbox::without_text(&mut mic.on));
+                        check.widget_info(|| {
+                            eframe::egui::WidgetInfo::selected(eframe::egui::Role::CheckBox, !recording, mic.on, &name)
+                        });
+                        check.on_hover_text(name);
+                    }
+                    let edit = eframe::egui::TextEdit::singleline(&mut mic.name)
+                        .desired_width(96.0)
+                        .margin(vec2(8.0, 7.0))
+                        .char_limit(40);
+                    ui.add_enabled(!recording, edit).on_hover_text("Who speaks here");
+                    let (word, color) = parts::verdict(level);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_sized(
+                            vec2(64.0, 20.0),
+                            eframe::egui::Label::new(RichText::new(word).size(theme::SMALL).color(color)),
+                        );
+                        parts::meter(ui, level, 22.0);
+                    });
+                });
+            }
+        });
+    }
+}
+
+pub fn edit(ui: &mut Ui, state: &mut State, area: Rect) {
+    within(ui, "edit", area, |ui| {
+        ScrollArea::vertical().show(ui, |ui| {
+            glass(ui, |ui| {
+                let Some(take) = state.current().cloned() else {
+                    heading(ui, "Nothing recorded yet");
+                    dim(ui, "Your takes appear here, with a track for each microphone.");
+                    if main_button(ui, "Go to Record", true).clicked() {
+                        state.room = Room::Record;
+                    }
+                    return;
+                };
+                let length = take.seconds();
+                ui.horizontal_wrapped(|ui| {
+                    let (which, name) =
+                        if state.playing() { (Icon::Pause, "Pause (Space)") } else { (Icon::Play, "Play (Space)") };
+                    if parts::icon_button(ui, which, icons::LARGE, name, !state.recording()).clicked() {
+                        state.play_or_pause();
+                    }
+                    let clock = format!("{} / {}", parts::time(state.at), parts::time(length));
+                    ui.label(RichText::new(clock).monospace().size(theme::TITLE).color(TEXT));
+                    if parts::icon_button(ui, Icon::Marker, icons::SMALL, "Set marker (M)", true).clicked() {
+                        state.add_marker();
+                    }
+                    let takes: Vec<u32> =
+                        state.episode().map(|e| e.info.takes.iter().map(|t| t.number).collect()).unwrap_or_default();
+                    for number in takes {
+                        if ui.selectable_label(number == take.number, format!("Take {number}")).clicked() && number != take.number
+                        {
+                            state.show_take(Some(number));
+                        }
+                    }
+                });
+                cutting(ui, state, &take);
+                let (count, open) = (take.tracks.len() as f32, area.width() >= 900.0);
+                // Room for the lines below: each voice, the fades, and the markers.
+                let below = if open { 62.0 * (count + 1.0) + 24.0 } else { 0.0 }
+                    + if take.markers.is_empty() { 0.0 } else { 76.0 }
+                    + if take.cues.is_empty() { 0.0 } else { theme::BUTTON + 8.0 };
+                let height = ((area.height() - 250.0 - below) / count - 8.0).clamp(72.0, 200.0);
+                let strip = parts::Strip {
+                    view: state.view,
+                    at: state.at,
+                    markers: &take.markers,
+                    cuts: take.cuts(),
+                    cues: &take.cues,
+                    selection: state.selection,
+                };
+                let mut touch = None;
+                for (i, track) in take.tracks.iter().enumerate() {
+                    let outline = state.outlines.get(i).map_or(&[][..], Vec::as_slice);
+                    touch = parts::waveform(ui, &track.name, outline, &strip, height).or(touch);
+                }
+                match touch {
+                    Some(Touch::Go(at)) => {
+                        // A click on a cut selects it, to bring it back.
+                        state.selection = take.cuts().iter().copied().find(|(a, b)| (*a..*b).contains(&at));
+                        state.go_to(at);
+                    }
+                    Some(Touch::Select(part)) => state.selection = Some(part),
+                    Some(Touch::Zoom { factor, around }) => state.zoom(factor, around),
+                    Some(Touch::Move(by)) => state.look(state.view.0 + by, state.view.1 - state.view.0),
+                    None => {}
+                }
+                if state.view.1 - state.view.0 < length - 0.001
+                    && let Some(middle) = parts::overview(ui, state.view, length)
+                {
+                    let wide = state.view.1 - state.view.0;
+                    state.look(middle - wide / 2.0, wide);
+                }
+                chapters(ui, state);
+                cues(ui, state, &take);
+                eframe::egui::CollapsingHeader::new("Voices and fades")
+                    .default_open(open)
+                    .show(ui, |ui| voices(ui, state, &take));
+                ui.add_space(4.0);
+                if main_button(ui, "Go to Publish", !state.recording()).clicked() {
+                    state.room = Room::Publish;
+                }
+            })
+        })
+    });
+}
+
+/// Markers, which are chapters once they have a name.
+fn chapters(ui: &mut Ui, state: &mut State) {
+    let Some(markers) = state.markers_mut().filter(|m| !m.is_empty()) else { return };
+    dim(ui, "Markers. One with a name becomes a chapter for listeners.");
+    let (mut go, mut remove, mut changed) = (None, None, false);
+    ui.horizontal_wrapped(|ui| {
+        for (i, marker) in markers.iter_mut().enumerate() {
+            // All of one marker stays on one line.
+            ui.allocate_ui(vec2(270.0, theme::BUTTON), |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    if ui.button(parts::time(marker.at)).on_hover_text("Go there").clicked() {
+                        go = Some(marker.at);
+                    }
+                    let hint = RichText::new("Name of the chapter").color(DIM.gamma_multiply(0.7));
+                    let edit = eframe::egui::TextEdit::singleline(&mut marker.name)
+                        .hint_text(hint)
+                        .desired_width(140.0)
+                        .margin(vec2(8.0, 7.0))
+                        .char_limit(100);
+                    changed |= ui.add(edit).changed();
+                    let button = ui.button("X").on_hover_text("Remove this marker");
+                    let name = format!("Remove marker {}", i + 1);
+                    button.widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::Button, true, &name));
+                    if button.clicked() {
+                        remove = Some(i);
+                    }
+                });
+            });
+        }
+    });
+    if let Some(i) = remove {
+        markers.remove(i);
+        changed = true;
+    }
+    if changed {
+        state.touch();
+    }
+    if let Some(at) = go {
+        state.go_to(at);
+    }
+}
+
+/// Sounds at moments of the take.
+fn cues(ui: &mut Ui, state: &mut State, take: &Take) {
+    let free = !state.recording();
+    ui.horizontal_wrapped(|ui| {
+        for (i, cue) in take.cues.iter().enumerate() {
+            ui.allocate_ui(vec2(290.0, theme::BUTTON), |ui| {
+                ui.push_id(("cue", i), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        if ui.button(parts::time(cue.at)).on_hover_text("Go there").clicked() {
+                            state.go_to(cue.at);
+                        }
+                        let name = eframe::egui::Label::new(RichText::new(&cue.clip.name).color(theme::BLUE));
+                        ui.add_sized(vec2(100.0, theme::BUTTON), name.truncate());
+                        let mut gain = cue.clip.gain;
+                        ui.add_enabled_ui(free, |ui| {
+                            if parts::volume(ui, &cue.clip.name, &mut gain) {
+                                state.change(&format!("cue {i}"), |t| {
+                                    t.cues[i].clip.gain = gain;
+                                    true
+                                });
+                            }
+                            let button = ui.button("X").on_hover_text("Remove this sound");
+                            let name = format!("Remove sound {}", i + 1);
+                            button.widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::Button, free, &name));
+                            if button.clicked() {
+                                state.change("", |t| {
+                                    t.cues.remove(i);
+                                    true
+                                });
+                            }
+                        });
+                    });
+                });
+            });
+        }
+    });
+}
+
+fn voices(ui: &mut Ui, state: &mut State, take: &Take) {
+    ui.add_enabled_ui(!state.recording(), |ui| {
+        for (i, track) in take.tracks.iter().enumerate() {
+            let mut voice = track.voice.clone();
+            ui.push_id(i, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let name = eframe::egui::Label::new(RichText::new(&track.name).font(theme::heavy(theme::BODY)).color(TEXT));
+                    ui.add_sized(vec2(90.0, theme::BUTTON), name.truncate());
+                    parts::slider(ui, "Volume", &mut voice.gain, -12.0..=12.0, " dB");
+                    parts::side(ui, &mut voice.side);
+                    let mut percent = voice.noise * 100.0;
+                    if parts::slider(ui, "Remove noise", &mut percent, 0.0..=100.0, " %") {
+                        voice.noise = percent.round() / 100.0;
+                    }
+                    ui.checkbox(&mut voice.even, "Even loudness")
+                        .on_hover_text("As loud as the others, and no sudden loud moments");
+                    ui.checkbox(&mut voice.low_cut, "Less rumble").on_hover_text("Removes footsteps, wind and bumps below 80 Hz");
+                    ui.checkbox(&mut voice.mute, "Mute");
+                });
+            });
+            if voice != track.voice {
+                let what = format!("voice {i}");
+                state.change(&what, |t| {
+                    t.tracks[i].voice = voice;
+                    true
+                });
+            }
+        }
+        let any = state.show().is_some_and(|s| {
+            let m = &s.info.music;
+            [&m.intro, &m.outro, &m.background].iter().any(|f| !f.is_empty())
+        });
+        let mut with = state.episode().is_some_and(|e| !e.info.bare);
+        if any && ui.checkbox(&mut with, "Intro, outro and background music in this episode").changed() {
+            state.set_bare(!with);
+        }
+        ui.horizontal_wrapped(|ui| {
+            let (mut fade_in, mut fade_out) = (take.fade_in as f32, take.fade_out as f32);
+            let most = (take.kept_seconds() / 2.0).min(10.0) as f32;
+            if parts::slider(ui, "Fade in", &mut fade_in, 0.0..=most, " s") {
+                state.change("fade in", |t| {
+                    t.fade_in = f64::from(fade_in);
+                    true
+                });
+            }
+            if parts::slider(ui, "Fade out", &mut fade_out, 0.0..=most, " s") {
+                state.change("fade out", |t| {
+                    t.fade_out = f64::from(fade_out);
+                    true
+                });
+            }
+        });
+    });
+}
+
+fn cutting(ui: &mut Ui, state: &mut State, take: &Take) {
+    let free = !state.recording();
+    let press =
+        |ui: &mut Ui, on: bool, name: &str, about: &str| ui.add_enabled(on, Button::new(name)).on_hover_text(about).clicked();
+    ui.horizontal_wrapped(|ui| {
+        if press(ui, free && state.selection.is_some(), "Cut", "Leaves the selected part out (Delete)") {
+            state.cut();
+        }
+        if state.can_restore() && press(ui, free, "Bring back", "Takes back what was cut here") {
+            state.restore();
+        }
+        if press(ui, free && state.at > 0.05, "Trim start", "Cuts everything before the white line") {
+            state.trim(true);
+        }
+        if press(
+            ui,
+            free && state.at < take.seconds() - 0.05 && state.at > 0.05,
+            "Trim end",
+            "Cuts everything after the white line",
+        ) {
+            state.trim(false);
+        }
+        let names: Vec<String> = state.show().map(|s| s.info.sounds.iter().map(|c| c.name.clone()).collect()).unwrap_or_default();
+        if !names.is_empty() {
+            ui.add_enabled_ui(free, |ui| {
+                ui.menu_button("Add sound", |ui| {
+                    for (i, name) in names.iter().enumerate() {
+                        if ui.button(name).clicked() {
+                            state.add_cue(i);
+                            ui.close();
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Puts one of the show's sounds where the white line is");
+            });
+        }
+        if press(ui, state.can_undo(), "Undo", "Command or Ctrl + Z") {
+            state.undo();
+        }
+        if press(ui, state.can_redo(), "Redo", "Shift + Command or Ctrl + Z") {
+            state.redo();
+        }
+        let wide = state.view.1 - state.view.0;
+        if press(ui, wide > 0.5, "Zoom in", "+, or pinch") {
+            state.zoom(0.5, state.at);
+        }
+        if press(ui, wide < take.seconds() - 0.001, "Zoom out", "-, or pinch") {
+            state.zoom(2.0, state.at);
+        }
+    });
+    let kept = take.kept_seconds();
+    let mut text = match state.selection {
+        Some((a, b)) => format!("Selected {} to {}, {:.1} seconds.", parts::exact(a), parts::exact(b), b - a),
+        None => "Drag across the sound to select a part. Your recordings are never changed.".to_owned(),
+    };
+    if !take.cuts().is_empty() {
+        text += &format!("  {} long after cuts.", parts::exact(kept));
+    }
+    dim(ui, text);
+}
+
+pub fn publish(ui: &mut Ui, state: &mut State, size: Size, area: Rect) {
+    if size == Size::Compact {
+        within(ui, "publish", area, |ui| {
+            ScrollArea::vertical().show(ui, |ui| {
+                sound(ui, state);
+                ui.add_space(GAP);
+                server(ui, state);
+            })
+        });
+        return;
+    }
+    let (a, b) = area.split_left_right_at_x(area.left() + area.width() * 0.44);
+    within(ui, "sound", a.with_max_x(a.right() - GAP), |ui| ScrollArea::vertical().show(ui, |ui| sound(ui, state)));
+    within(ui, "server", b, |ui| ScrollArea::vertical().show(ui, |ui| server(ui, state)));
+}
+
+fn sound(ui: &mut Ui, state: &mut State) {
+    glass(ui, |ui| {
+        heading(ui, "1. The sound");
+        let Some(take) = state.current().cloned() else {
+            dim(ui, "Record something first.");
+            if main_button(ui, "Go to Record", true).clicked() {
+                state.room = Room::Record;
+            }
+            return;
+        };
+        dim(
+            ui,
+            format!(
+                "Take {}, {}. All microphones are mixed and brought to podcast loudness.",
+                take.number,
+                parts::time(state.sound().map_or(0.0, |s| s.seconds()))
+            ),
+        );
+        if let Some(job) = &state.finishing {
+            parts::progress(ui, job.part(), "Making the MP3");
+            if ui.button("Cancel").clicked() {
+                job.cancel();
+            }
+            return;
+        }
+        if state.outdated() {
+            ui.label(RichText::new("The MP3 is older than your last change. Make it again.").color(GOLD));
+        } else if let Some(done) = &state.finished {
+            ui.label(RichText::new("The MP3 is ready").font(theme::heavy(theme::BODY)).color(GREEN));
+            dim(ui, format!("{}  ·  {}", parts::time(done.seconds), parts::size(done.bytes)));
+            dim(ui, format!("Loudness {:.1} LUFS stereo, highest peak {:.1} dBTP", done.loudness, done.peak));
+        } else if state.has_export() {
+            ui.label(RichText::new("There is an MP3 of this episode").color(GREEN));
+        }
+        // One main button at a time: once there is a file, publishing is next.
+        let clicked = if state.has_export() {
+            ui.button("Make it again").clicked()
+        } else {
+            main_button(ui, "Make the MP3", !state.busy()).clicked()
+        };
+        if clicked {
+            state.make_mp3();
+        }
+    });
+}
+
+fn server(ui: &mut Ui, state: &mut State) {
+    if state.show.is_none() {
+        return;
+    }
+    glass(ui, |ui| {
+        heading(ui, "2. Your server");
+        dim(ui, "Always encrypted. The password goes into the system's keychain, once it has worked.");
+        let sending = state.sending.is_some();
+        let mut changed = false;
+        ui.add_enabled_ui(!sending, |ui| {
+            let s = &mut state.server;
+            ui.horizontal_wrapped(|ui| {
+                for method in Method::ALL {
+                    let chosen = s.method == method;
+                    let words = RichText::new(method.label()).color(if chosen { NAVY } else { eframe::egui::Color32::WHITE });
+                    let button = Button::new(words).fill(if chosen { GOLD } else { theme::RAISED }).selected(chosen);
+                    if ui.add(button).clicked() && !chosen {
+                        s.method = method;
+                        changed = true;
+                    }
+                }
+            });
+            if s.method == Method::Https {
+                changed |= field(ui, "Address of the folder", "https://upload.example.com/show", &mut s.address).changed();
+                changed |= field(ui, "User name (leave empty to use a token)", "", &mut s.user).changed();
+            } else {
+                changed |= field(ui, "Server", "example.com", &mut s.address).changed();
+                ui.columns(2, |uis| {
+                    changed |= field(&mut uis[0], "User name", "", &mut s.user).changed();
+                    let mut port = if s.port == 0 { String::new() } else { s.port.to_string() };
+                    if field(&mut uis[1], "Port", "22", &mut port).changed() {
+                        s.port = port.trim().parse().unwrap_or(0);
+                        changed = true;
+                    }
+                });
+                changed |= field(ui, "Folder on the server", "/var/www/example.com/html/show", &mut s.folder).changed();
+                ui.horizontal_wrapped(|ui| {
+                    let name = s.key.as_ref().and_then(|k| k.file_name()).map(|n| n.to_string_lossy().into_owned());
+                    if ui.button("Choose a key file").clicked() {
+                        let start = std::env::home_dir().unwrap_or_default().join(".ssh");
+                        if let Some(file) = rfd::FileDialog::new().set_directory(start).pick_file() {
+                            s.key = Some(file);
+                            changed = true;
+                        }
+                    }
+                    match name {
+                        Some(name) => {
+                            ui.label(RichText::new(format!("Key: {name}")).color(TEXT));
+                            if ui.button("Use a password").clicked() {
+                                s.key = None;
+                                changed = true;
+                            }
+                        }
+                        None => {
+                            dim(ui, "or use a password");
+                        }
+                    }
+                });
+            }
+            let name = match (s.method, s.user.is_empty(), &s.key) {
+                (Method::Https, true, _) => "Token",
+                (Method::Https, ..) | (_, _, None) => "Password",
+                _ => "Passphrase of the key, if it has one",
+            };
+            parts::secret(ui, name, "Empty: use the one in the keychain", &mut state.secret.0);
+            changed |= field(ui, "Where listeners find that folder", "https://example.com/show", &mut s.public_url).changed();
+        });
+        if changed {
+            state.touch();
+        }
+        if let Some(job) = &state.sending {
+            parts::progress(ui, job.part(), "Sending");
+            if ui.button("Cancel").clicked() {
+                job.cancel();
+            }
+            return;
+        }
+        if state.show().is_some_and(|s| s.info.cover.is_empty()) {
+            ui.label(RichText::new("Apple Podcasts needs a cover picture. Choose one in Plan.").color(GOLD));
+        }
+        let published =
+            state.episode().and_then(|e| e.info.published.as_ref()).map(|p| p.date.strftime("%B %-d, %Y").to_string());
+        if state.has_export() {
+            let words = if published.is_some() { "Publish again" } else { "Publish episode" };
+            if main_button(ui, words, !state.busy()).clicked() {
+                state.publish(None);
+            }
+        } else {
+            dim(ui, "Make the MP3 first.");
+        }
+        if let Some(date) = published {
+            ui.label(RichText::new(format!("Published on {date}")).color(GREEN));
+        }
+        match &state.public {
+            Some(Ok(url)) => {
+                ui.label(RichText::new("Checked: listeners can download it").color(GREEN));
+                ui.hyperlink(url);
+            }
+            Some(Err(why)) => {
+                ui.label(RichText::new(format!("It is on the server, but not at its public address: {why}")).color(GOLD));
+            }
+            None => {}
+        }
+    });
+}

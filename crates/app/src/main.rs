@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#![forbid(unsafe_code)]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod cover;
+mod icons;
+mod parts;
+mod rooms;
+mod state;
+#[cfg(test)]
+mod tests;
+mod theme;
+mod window;
+mod work;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+const USAGE: &str = "\
+Mcaster1PodBooth
+
+  mcaster1podbooth [options]
+
+  --room plan|record|edit|publish
+  --input <name>           use this sound input, only for this run
+  --record <seconds>       record at once, then stop
+  --size <width>x<height>
+  --screenshot <file.png>  save a picture of the window and quit
+  --version
+
+Shows are in the folder that MC1PODBOOTH_DIR names, or in Mcaster1PodBooth in your music folder.";
+
+#[derive(Debug, Default)]
+pub struct Options {
+    pub room: Option<state::Room>,
+    pub input: Option<String>,
+    pub record: Option<f64>,
+    pub size: Option<[f32; 2]>,
+    pub screenshot: Option<PathBuf>,
+}
+
+fn options() -> Result<Option<Options>, String> {
+    let mut options = Options::default();
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--version" => {
+                println!("{}", env!("CARGO_PKG_VERSION"));
+                return Ok(None);
+            }
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                return Ok(None);
+            }
+            _ => {}
+        }
+        let value = args.next().ok_or_else(|| format!("{arg}: not understood"))?;
+        let wrong = || format!("{arg} {value}: not understood");
+        match arg.as_str() {
+            "--room" => options.room = Some(state::Room::from_option(&value).ok_or_else(wrong)?),
+            "--input" => options.input = Some(value),
+            "--record" => options.record = Some(value.parse().map_err(|_| wrong())?),
+            "--size" => {
+                let (w, h) = value.split_once('x').ok_or_else(wrong)?;
+                options.size = Some([w.parse().map_err(|_| wrong())?, h.parse().map_err(|_| wrong())?]);
+            }
+            "--screenshot" => options.screenshot = Some(value.into()),
+            _ => return Err(wrong()),
+        }
+    }
+    Ok(Some(options))
+}
+
+fn main() -> ExitCode {
+    let result = match options() {
+        Ok(None) => return ExitCode::SUCCESS,
+        Ok(Some(options)) => window::run(options),
+        Err(e) => Err(format!("{e}\n\n{USAGE}")),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::FAILURE
+        }
+    }
+}

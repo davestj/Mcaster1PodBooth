@@ -1,0 +1,1131 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Everything the window shows, and what its buttons do. Knows nothing about drawing.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+use podbooth_audio::{Device, Event, Input, InputFormat, InputSettings, Monitor, Part, Player, Shot, watch_inputs};
+use podbooth_codecs::{Finished, Sound, TakeReader, after_cuts};
+use podbooth_core::{Clip, Cue, Episode, Made, Marker, Show, ShowInfo, Span, Take, load, save};
+use podbooth_publish::{Secret, Server, Trust};
+use serde::{Deserialize, Serialize};
+
+use crate::cover::Cover;
+use crate::work::{self, Job, Sent, Shipment};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Room {
+    #[default]
+    Plan,
+    Record,
+    Edit,
+    Publish,
+}
+
+impl Room {
+    pub const ALL: [Self; 4] = [Self::Plan, Self::Record, Self::Edit, Self::Publish];
+
+    pub fn label(self) -> &'static str {
+        ["Plan", "Record", "Edit", "Publish"][self as usize]
+    }
+
+    pub fn from_option(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.label().eq_ignore_ascii_case(name))
+    }
+}
+
+/// One microphone: an input of the device.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Mic {
+    pub on: bool,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Id of a device. `None` is the system's choice.
+    pub input: Option<String>,
+    /// For every device that was used, by id.
+    pub mics: BTreeMap<String, Vec<Mic>>,
+    /// Folder of the last show.
+    pub show: Option<PathBuf>,
+    pub scale: f32,
+    pub still: bool,
+    pub plain: bool,
+    /// Whether the microphones are heard while recording, and how loud, in dB.
+    pub hear: bool,
+    pub hear_gain: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            input: None,
+            mics: BTreeMap::new(),
+            show: None,
+            scale: 1.0,
+            still: false,
+            plain: false,
+            hear: false,
+            hear_gain: 0.0,
+        }
+    }
+}
+
+pub struct News {
+    pub text: String,
+    pub bad: bool,
+    /// When it was first shown: a slow start must not use up its time.
+    since: Option<Instant>,
+}
+
+#[derive(Default)]
+pub enum Recorder {
+    #[default]
+    Off,
+    Opening,
+    Ready(InputFormat),
+    Recording(InputFormat),
+    /// Until the files are complete.
+    Saving(InputFormat),
+    Broken(String),
+}
+
+/// A level, and the highest one of the last moments.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Level {
+    pub now: f32,
+    pub held: f32,
+    since: Option<Instant>,
+}
+
+impl Level {
+    fn feed(&mut self, peak: f32, seconds: f32) {
+        // Falls by 24 dB a second.
+        self.now = peak.max(self.now * 10f32.powf(-1.2 * seconds));
+        if peak >= self.held || self.since.is_none_or(|s| s.elapsed() > Duration::from_millis(1500)) {
+            (self.held, self.since) = (self.now, Some(Instant::now()));
+        }
+    }
+}
+
+pub struct State {
+    pub folder: PathBuf,
+    pub settings: Settings,
+    saved: Settings,
+    pub room: Room,
+    pub news: Option<News>,
+
+    pub shows: Vec<Show>,
+    pub show: Option<usize>,
+    pub episodes: Vec<Episode>,
+    pub episode: Option<usize>,
+    pub new_show: Option<ShowInfo>,
+    pub new_episode: Option<String>,
+    /// The picture of the show.
+    pub cover: Option<Cover>,
+    painting: Option<Job<Result<Cover>>>,
+    /// The picture on its way is a new one.
+    pub new_cover: bool,
+    /// Since when something typed waits to be saved.
+    changed: Option<Instant>,
+
+    devices: Option<Receiver<Result<Vec<Device>>>>,
+    pub inputs: Vec<Device>,
+    /// Only for this run.
+    pub forced_input: Option<String>,
+    input: Option<Input>,
+    monitor: Option<Monitor>,
+    /// The input was opened with a short delay.
+    quick: bool,
+    pub recorder: Recorder,
+    pub levels: Vec<Level>,
+    /// Stops by itself after so many seconds.
+    pub record_for: Option<f64>,
+
+    /// Number of the take that is shown.
+    pub take: Option<u32>,
+    pub outlines: Vec<Vec<f32>>,
+    outlining: Option<Job<Vec<Vec<f32>>>>,
+    player: Option<Player>,
+    pub at: f64,
+    played: f32,
+    /// Seconds of the take that fill the window.
+    pub view: Span,
+    pub selection: Option<Span>,
+    undo: Vec<Take>,
+    redo: Vec<Take>,
+    last_change: Option<(String, Instant)>,
+    /// What plays is from before a change.
+    replay: Option<Instant>,
+
+    pub finishing: Option<Job<Result<Finished>>>,
+    pub importing: Option<Importing>,
+    shots: Vec<Pressed>,
+
+    making: Option<Made>,
+    pub finished: Option<Finished>,
+    pub server: Server,
+    pub secret: Secret,
+    pub sending: Option<Job<Sent>>,
+    /// Fingerprint that the user has to look at.
+    pub question: Option<String>,
+    pub public: Option<Result<String, String>>,
+}
+
+type Importing = Job<(PathBuf, Vec<Result<Clip>>)>;
+
+/// A sound of the soundboard while it is heard.
+struct Pressed {
+    clip: Clip,
+    shot: Shot,
+    /// Which of the cues of the running take it is.
+    cue: Option<usize>,
+    /// Belongs into the take.
+    live: bool,
+}
+
+/// Bars for each second in the drawing of a track.
+pub const DETAIL: f64 = 100.0;
+/// Seconds that are shown at least.
+const CLOSEST: f64 = 0.5;
+const SERVER: &str = "server.toml";
+
+impl State {
+    pub fn new(folder: PathBuf) -> Self {
+        let mut problem = None;
+        let file = folder.join("settings.toml");
+        let settings: Settings = if file.exists() {
+            load(&file).unwrap_or_else(|e| {
+                problem = Some(format!("{e:#}"));
+                Settings::default()
+            })
+        } else {
+            Settings::default()
+        };
+        let mut state = Self {
+            saved: settings.clone(),
+            settings,
+            room: Room::Plan,
+            news: None,
+            shows: Vec::new(),
+            show: None,
+            episodes: Vec::new(),
+            episode: None,
+            new_show: None,
+            new_episode: None,
+            cover: None,
+            painting: None,
+            new_cover: false,
+            changed: None,
+            devices: None,
+            inputs: Vec::new(),
+            forced_input: None,
+            input: None,
+            monitor: None,
+            quick: false,
+            recorder: Recorder::Off,
+            levels: Vec::new(),
+            record_for: None,
+            take: None,
+            outlines: Vec::new(),
+            outlining: None,
+            player: None,
+            at: 0.0,
+            played: 0.0,
+            view: (0.0, 1.0),
+            selection: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last_change: None,
+            replay: None,
+            finishing: None,
+            importing: None,
+            shots: Vec::new(),
+            making: None,
+            finished: None,
+            server: Server::default(),
+            secret: Secret::default(),
+            sending: None,
+            question: None,
+            public: None,
+            folder,
+        };
+        if let Some(problem) = problem {
+            state.tell(problem, true);
+        }
+        let (shows, problems) = Show::all(&state.library());
+        state.shows = shows;
+        if let Some(problem) = problems.first() {
+            state.tell(problem.clone(), true);
+        }
+        let last = state.shows.iter().position(|s| Some(&s.folder) == state.settings.show.as_ref());
+        match last.or((!state.shows.is_empty()).then_some(0)) {
+            Some(i) => state.open_show(i),
+            None => state.new_show = Some(ShowInfo::default()),
+        }
+        state
+    }
+
+    fn library(&self) -> PathBuf {
+        self.folder.join("Shows")
+    }
+
+    pub fn tell(&mut self, text: impl Into<String>, bad: bool) {
+        self.news = Some(News { text: text.into(), bad, since: None });
+    }
+
+    /// Shows what went wrong, if anything did.
+    fn attempt<T>(&mut self, result: Result<T>) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(e) => {
+                self.tell(format!("{e:#}"), true);
+                None
+            }
+        }
+    }
+
+    // Shows and episodes
+
+    pub fn show(&self) -> Option<&Show> {
+        self.shows.get(self.show?)
+    }
+
+    pub fn episode(&self) -> Option<&Episode> {
+        self.episodes.get(self.episode?)
+    }
+
+    /// Nothing may move to another episode while something belongs to this one.
+    pub fn busy(&self) -> bool {
+        self.recording() || self.finishing.is_some() || self.sending.is_some() || self.new_cover
+    }
+
+    pub fn choose_cover(&mut self, from: PathBuf) {
+        let Some(folder) = self.show().map(|s| s.folder.clone()) else { return };
+        if !self.busy() {
+            self.cover = None;
+            self.painting = Some(work::new_cover(from, folder));
+            self.new_cover = true;
+        }
+    }
+
+    fn painted(&mut self, cover: Result<Cover>) {
+        let cover = self.attempt(cover);
+        let Some(show) = self.show.and_then(|i| self.shows.get_mut(i)) else { return };
+        let Some(cover) = cover else {
+            // The one from before is still there.
+            if !show.info.cover.is_empty() && show.folder.join(&show.info.cover).is_file() {
+                self.painting = Some(work::cover(show.folder.clone(), show.info.cover.clone()));
+            }
+            return;
+        };
+        if show.info.cover != cover.file {
+            let old = std::mem::replace(&mut show.info.cover, cover.file.clone());
+            let saved = show.save();
+            let old = (!old.is_empty()).then(|| show.folder.join(old));
+            if self.attempt(saved).is_some()
+                && let Some(old) = old
+            {
+                // Our own copy, which nothing names any more.
+                let _ = std::fs::remove_file(old);
+            }
+        }
+        self.cover = Some(cover);
+    }
+
+    pub fn open_show(&mut self, i: usize) {
+        if self.busy() || i >= self.shows.len() {
+            return;
+        }
+        self.flush();
+        self.show = Some(i);
+        let show = self.shows[i].clone();
+        self.settings.show = Some(show.folder.clone());
+        let (episodes, problems) = show.episodes();
+        self.episodes = episodes;
+        if let Some(problem) = problems.first() {
+            self.tell(problem.clone(), true);
+        }
+        let file = show.folder.join(SERVER);
+        let server = if file.exists() { self.attempt(load(&file)) } else { None };
+        self.server = server.unwrap_or_default();
+        self.secret = Secret::default();
+        self.cover = None;
+        let file = show.info.cover.clone();
+        self.painting = (!file.is_empty()).then(|| work::cover(show.folder.clone(), file));
+        self.episode = None;
+        self.recover();
+        if !self.episodes.is_empty() {
+            self.open_episode(0);
+        }
+    }
+
+    pub fn open_episode(&mut self, i: usize) {
+        if self.busy() || i >= self.episodes.len() {
+            return;
+        }
+        self.flush();
+        self.episode = Some(i);
+        (self.finished, self.public) = (None, None);
+        self.show_take(self.episodes[i].info.takes.last().map(|t| t.number));
+    }
+
+    /// Takes that were running when the program or the computer stopped.
+    fn recover(&mut self) {
+        let mut count = 0;
+        let mut problem = None;
+        for episode in &mut self.episodes {
+            let folder = episode.folder.clone();
+            let open = episode.info.takes.iter_mut().filter(|t| !t.complete);
+            let mut any = false;
+            for take in open {
+                let readers = take.tracks.iter().filter_map(|t| TakeReader::open(&folder.join(&t.file)).ok());
+                take.frames = readers.map(|r| r.frames).max().unwrap_or(0);
+                take.complete = true;
+                any = true;
+                count += usize::from(take.frames > 0);
+            }
+            if any {
+                episode.info.takes.retain(|t| t.frames > 0);
+                problem = episode.save().err().or(problem);
+            }
+        }
+        if let Some(e) = problem {
+            self.tell(format!("{e:#}"), true);
+        } else if count > 0 {
+            let what = if count == 1 { "a recording that was" } else { "recordings that were" };
+            self.tell(format!("Rescued {what} interrupted. Nothing up to the last second is lost."), false);
+        }
+    }
+
+    pub fn create_show(&mut self) {
+        let Some(info) = self.new_show.clone() else { return };
+        if let Some(show) = self.attempt(Show::create(&self.library(), info)) {
+            self.new_show = None;
+            self.shows.push(show);
+            self.open_show(self.shows.len() - 1);
+            self.new_episode = Some(String::new());
+        }
+    }
+
+    pub fn create_episode(&mut self) {
+        let (Some(title), Some(show)) = (self.new_episode.clone(), self.show()) else { return };
+        if let Some(episode) = self.attempt(show.add_episode(&title)) {
+            self.new_episode = None;
+            self.episodes.insert(0, episode);
+            self.episode = None;
+            self.open_episode(0);
+        }
+    }
+
+    /// Call after typing in a show, an episode or a server. Saved a moment later.
+    pub fn touch(&mut self) {
+        self.changed.get_or_insert_with(Instant::now);
+    }
+
+    /// Saves what was typed.
+    pub fn flush(&mut self) {
+        if self.changed.take().is_some() {
+            let show = self.show().map_or(Ok(()), |s| s.save().and_then(|()| save(&s.folder.join(SERVER), &self.server)));
+            let episode = self.episode().map_or(Ok(()), Episode::save);
+            self.attempt(show.and(episode));
+        }
+        if self.settings != self.saved {
+            self.saved = self.settings.clone();
+            let result = std::fs::create_dir_all(&self.folder)
+                .context("creating the folder for shows")
+                .and_then(|()| save(&self.folder.join("settings.toml"), &self.settings));
+            self.attempt(result);
+        }
+    }
+
+    // Music and jingles
+
+    pub fn add_sounds(&mut self, files: Vec<PathBuf>) {
+        let Some(folder) = self.show().map(|s| s.folder.clone()) else { return };
+        if self.importing.is_none() && !files.is_empty() {
+            self.importing = Some(work::import(files, folder));
+        }
+    }
+
+    fn imported(&mut self, folder: &PathBuf, clips: Vec<Result<Clip>>) {
+        for clip in clips {
+            if let (Some(clip), Some(show)) = (self.attempt(clip), self.shows.iter_mut().find(|s| s.folder == *folder)) {
+                show.info.sounds.push(clip);
+                let saved = show.save();
+                self.attempt(saved);
+            }
+        }
+    }
+
+    pub fn show_mut(&mut self) -> Option<&mut Show> {
+        self.shows.get_mut(self.show?)
+    }
+
+    pub fn heard(&self, file: &str) -> bool {
+        self.shots.iter().any(|p| p.clip.file == file)
+    }
+
+    /// Plays a sound, or stops it. During a recording it becomes part of the take.
+    pub fn press(&mut self, i: usize) {
+        let Some(clip) = self.show().and_then(|s| s.info.sounds.get(i)).cloned() else { return };
+        if let Some(at) = self.shots.iter().position(|p| p.clip.file == clip.file) {
+            let pressed = self.shots.remove(at);
+            self.end_cue(&pressed);
+            return;
+        }
+        let path = self.show().map(|s| s.sound(&clip.file)).unwrap_or_default();
+        if let Some(shot) = self.attempt(Shot::start(&path, clip.gain, None)) {
+            let live = matches!(self.recorder, Recorder::Recording(_));
+            self.shots.push(Pressed { clip, shot, cue: None, live });
+        }
+    }
+
+    /// It is heard only as long as it was in the booth.
+    fn end_cue(&mut self, pressed: &Pressed) {
+        let take = self.episode.and_then(|i| self.episodes.get_mut(i)).and_then(|e| e.info.takes.last_mut());
+        if let (Some(i), Some(take)) = (pressed.cue, take)
+            && let Some(cue) = take.cues.get_mut(i)
+        {
+            cue.clip.seconds = pressed.shot.seconds().min(cue.clip.seconds);
+            self.touch();
+        }
+    }
+
+    fn silence(&mut self) {
+        for pressed in std::mem::take(&mut self.shots) {
+            self.end_cue(&pressed);
+        }
+    }
+
+    fn sounds(&mut self) {
+        let now = self.seconds();
+        let recording = matches!(self.recorder, Recorder::Recording(_));
+        let take = self.episode.and_then(|i| self.episodes.get_mut(i)).and_then(|e| e.info.takes.last_mut());
+        if let (true, Some(take)) = (recording, take) {
+            for p in self.shots.iter_mut().filter(|p| p.live && p.cue.is_none() && p.shot.seconds() > 0.0) {
+                p.cue = Some(take.cues.len());
+                take.cues.push(Cue { at: (now - p.shot.seconds() + p.shot.delay()).max(0.0), clip: p.clip.clone() });
+                self.changed.get_or_insert_with(Instant::now);
+            }
+        }
+        self.shots.retain(|p| !p.shot.ended());
+    }
+
+    pub fn set_bare(&mut self, bare: bool) {
+        if let Some(episode) = self.episode.and_then(|i| self.episodes.get_mut(i)) {
+            episode.info.bare = bare;
+            self.touch();
+            self.replay = Some(Instant::now());
+        }
+    }
+
+    /// Puts a sound where the white line is.
+    pub fn add_cue(&mut self, i: usize) {
+        let Some(clip) = self.show().and_then(|s| s.info.sounds.get(i)).cloned() else { return };
+        let at = self.at;
+        self.change("", |t| {
+            t.cues.push(Cue { at, clip });
+            t.cues.sort_by(|a, b| a.at.total_cmp(&b.at));
+            true
+        });
+    }
+
+    // Recording
+
+    pub fn recording(&self) -> bool {
+        matches!(self.recorder, Recorder::Recording(_) | Recorder::Saving(_))
+    }
+
+    pub fn format(&self) -> Option<&InputFormat> {
+        match &self.recorder {
+            Recorder::Ready(f) | Recorder::Recording(f) | Recorder::Saving(f) => Some(f),
+            _ => None,
+        }
+    }
+
+    pub fn mics(&mut self) -> &mut Vec<Mic> {
+        let id = self.format().map(|f| f.id.clone()).unwrap_or_default();
+        self.settings.mics.entry(id).or_default()
+    }
+
+    pub fn choose_input(&mut self, id: Option<String>) {
+        if !self.recording() {
+            (self.settings.input, self.forced_input) = (id, None);
+            (self.input, self.recorder) = (None, Recorder::Off);
+        }
+    }
+
+    pub fn seconds(&self) -> f64 {
+        let (Some(input), Some(format)) = (&self.input, self.format()) else { return 0.0 };
+        if self.recording() { input.recorded_frames() as f64 / f64::from(format.rate) } else { 0.0 }
+    }
+
+    /// Why the button can't be used now.
+    pub fn obstacle(&mut self) -> Option<&'static str> {
+        if self.episode.is_none() {
+            return Some("Make an episode in Plan first");
+        }
+        if self.finishing.is_some() || self.sending.is_some() {
+            return Some("Wait until the episode is finished");
+        }
+        let none = !self.mics().iter().any(|m| m.on);
+        match self.recorder {
+            Recorder::Ready(_) if none => Some("Switch on a microphone"),
+            Recorder::Ready(_) | Recorder::Recording(_) => None,
+            Recorder::Saving(_) => Some("Saving"),
+            Recorder::Broken(_) => Some("Choose another input"),
+            Recorder::Off | Recorder::Opening => Some("Getting the microphone ready"),
+        }
+    }
+
+    pub fn toggle_recording(&mut self) {
+        if self.obstacle().is_some() {
+            return;
+        }
+        if let Recorder::Recording(format) = &self.recorder {
+            let format = format.clone();
+            self.silence();
+            if let Some(input) = &self.input {
+                input.stop();
+                self.recorder = Recorder::Saving(format);
+            }
+            return;
+        }
+        let Some(format) = self.format().cloned() else { return };
+        self.player = None;
+        self.shots.clear();
+        self.flush();
+        let picked: Vec<(usize, String)> =
+            self.mics().iter().enumerate().filter(|(_, m)| m.on).map(|(i, m)| (i, m.name.clone())).collect();
+        let names: Vec<String> = picked.iter().map(|(_, n)| n.clone()).collect();
+        let Some(episode) = self.episode.and_then(|i| self.episodes.get_mut(i)) else { return };
+        let begun = episode.begin_take(format.rate, &names).cloned();
+        let Some(take) = self.attempt(begun) else { return };
+        let Some(paths) = self.episode().map(|e| e.paths(&take)) else { return };
+        let parts = paths.into_iter().zip(&picked).map(|(path, (c, _))| Part { path, channels: vec![*c] }).collect();
+        if let Some(input) = &self.input {
+            input.start(parts, self.record_for.map(|s| (s * f64::from(format.rate)) as u64));
+            self.recorder = Recorder::Recording(format);
+            self.finished = None;
+        }
+    }
+
+    pub fn add_marker(&mut self) {
+        let at = match self.recorder {
+            Recorder::Recording(_) => self.seconds(),
+            _ if self.room == Room::Edit => self.at,
+            _ => return,
+        };
+        let number = if self.recording() { None } else { self.take };
+        let Some(episode) = self.episode.and_then(|i| self.episodes.get_mut(i)) else { return };
+        let takes = &mut episode.info.takes;
+        let take = match number {
+            None => takes.last_mut(),
+            Some(n) => takes.iter_mut().find(|t| t.number == n),
+        };
+        let Some(take) = take else { return };
+        take.markers.push(Marker { at, name: String::new() });
+        take.markers.sort_by(|a, b| a.at.total_cmp(&b.at));
+        let result = episode.save();
+        if self.attempt(result).is_some() {
+            self.tell(format!("Marker set at {}", crate::parts::time(at)), false);
+        }
+    }
+
+    pub fn markers(&self) -> usize {
+        let take = self.episode().and_then(|e| e.info.takes.last());
+        take.filter(|_| self.recording()).map_or(0, |t| t.markers.len())
+    }
+
+    fn listen(&mut self, seconds: f32) {
+        let wanted = self.room == Room::Record || self.recording();
+        if !wanted {
+            (self.input, self.recorder) = (None, Recorder::Off);
+        } else if self.input.is_none() && !matches!(self.recorder, Recorder::Broken(_)) {
+            let device = self.forced_input.clone().or_else(|| self.settings.input.clone());
+            // Not while something plays, see `InputSettings`. `hear` opens it again later.
+            self.quick = self.settings.hear && self.quiet();
+            self.input = Some(Input::open(InputSettings { device, quick: self.quick, ..Default::default() }));
+            self.recorder = Recorder::Opening;
+        }
+        let Some(input) = &self.input else { return };
+        for (i, level) in self.levels.iter_mut().enumerate() {
+            level.feed(input.peak(i), seconds);
+        }
+        while let Some(event) = self.input.as_ref().and_then(Input::poll) {
+            match event {
+                Event::Ready(format) => {
+                    let count = usize::from(format.inputs);
+                    self.levels = vec![Level::default(); count];
+                    self.recorder = Recorder::Ready(format);
+                    let mics = self.mics();
+                    for i in mics.len()..count {
+                        // Of an interface with many inputs, the first two are most likely in use.
+                        let name = if i == 0 { "Host".to_owned() } else { format!("Guest {i}") };
+                        mics.push(Mic { on: i < 2, name });
+                    }
+                    mics.truncate(count);
+                }
+                Event::Finished(files) => {
+                    if let Recorder::Recording(f) | Recorder::Saving(f) = &self.recorder {
+                        self.recorder = Recorder::Ready(f.clone());
+                    }
+                    self.take_done(&files);
+                }
+                Event::Failed(e) => {
+                    self.tell(e.clone(), true);
+                    self.levels.clear();
+                    (self.input, self.recorder) = (None, Recorder::Broken(e));
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Seconds from the microphone to the headphones, while they are heard there.
+    pub fn hearing(&self) -> Option<f64> {
+        self.monitor.as_ref().map(Monitor::delay)
+    }
+
+    /// Nothing of ours plays.
+    fn quiet(&self) -> bool {
+        self.player.is_none() && self.shots.is_empty()
+    }
+
+    fn hear(&mut self) {
+        if !self.settings.hear || self.input.is_none() {
+            self.monitor = None;
+            return;
+        }
+        if !self.quick && matches!(self.recorder, Recorder::Ready(_)) && self.quiet() {
+            // Open it again, for a shorter delay. A recording is never interrupted for that.
+            (self.monitor, self.input, self.recorder) = (None, None, Recorder::Off);
+            return;
+        }
+        let Some(format) = self.format().cloned() else { return };
+        if self.monitor.as_ref().is_some_and(Monitor::howled) {
+            (self.monitor, self.settings.hear) = (None, false);
+            self.tell(
+                "The speakers fed the microphone, so we switched \"Hear yourself\" off. Put on headphones and try again.",
+                true,
+            );
+            return;
+        }
+        if self.monitor.as_ref().is_some_and(Monitor::lost) {
+            self.monitor = None;
+        }
+        let picked = self.mics().iter().take(64).enumerate().filter(|(_, m)| m.on).fold(0u64, |all, (i, _)| all | 1 << i);
+        let gain = self.settings.hear_gain;
+        let Some(input) = &self.input else { return };
+        input.hear(picked);
+        if let Some(monitor) = &self.monitor {
+            return monitor.set_gain(gain);
+        }
+        if !self.quiet() {
+            return;
+        }
+        let begun = input.monitor(&format, gain, None);
+        self.monitor = self.attempt(begun);
+        // Not again and again.
+        self.settings.hear = self.monitor.is_some();
+    }
+
+    fn take_done(&mut self, files: &[podbooth_audio::Take]) {
+        self.silence();
+        let Some(episode) = self.episode.and_then(|i| self.episodes.get_mut(i)) else { return };
+        let Some(take) = episode.info.takes.last_mut() else { return };
+        (take.frames, take.complete) = (files.iter().map(|f| f.frames).max().unwrap_or(0), true);
+        let number = take.number;
+        let result = episode.save();
+        if self.attempt(result).is_none() {
+            return;
+        }
+        self.show_take(Some(number));
+        let lost = files.iter().map(|f| f.lost_frames).max().unwrap_or(0);
+        if files.iter().all(|f| f.digital_silence) {
+            self.tell(
+                "This take is completely silent. Check the microphone, and whether the system allows PodBooth to use it.",
+                true,
+            );
+        } else if lost > 0 {
+            self.tell(format!("Take {number} is saved, but {lost} samples are missing. The disk was too slow."), true);
+        } else {
+            self.tell(format!("Take {number} is saved. Listen to it in Edit."), false);
+        }
+    }
+
+    // Listening
+
+    pub fn show_take(&mut self, number: Option<u32>) {
+        (self.player, self.at, self.take) = (None, 0.0, number);
+        (self.last_change, self.replay) = (None, None);
+        (self.undo, self.redo, self.selection) = (Vec::new(), Vec::new(), None);
+        self.outlines.clear();
+        let length = self.length();
+        self.view = (0.0, length.max(CLOSEST));
+        self.outlining = self.files().map(|files| work::outlines(files, (length * DETAIL).ceil() as usize));
+    }
+
+    fn length(&self) -> f64 {
+        self.current().map_or(0.0, |t| t.seconds())
+    }
+
+    pub fn sound(&self) -> Option<Sound> {
+        Some(Sound::new(self.show()?, self.episode()?, self.current()?))
+    }
+
+    /// For naming and removing markers. Call [`Self::touch`] after a change.
+    pub fn markers_mut(&mut self) -> Option<&mut Vec<Marker>> {
+        let number = self.take;
+        let takes = &mut self.episodes.get_mut(self.episode?)?.info.takes;
+        takes.iter_mut().find(|t| Some(t.number) == number).map(|t| &mut t.markers)
+    }
+
+    // Cutting
+
+    /// Changes how the take sounds, and remembers how it was. `what` is the control: while one is
+    /// dragged, that is a single step to undo.
+    pub fn change(&mut self, what: &str, change: impl FnOnce(&mut Take) -> bool) {
+        if self.recording() {
+            return;
+        }
+        let number = self.take;
+        let Some(episode) = self.episode.and_then(|i| self.episodes.get_mut(i)) else { return };
+        let Some(take) = episode.info.takes.iter_mut().find(|t| Some(t.number) == number) else { return };
+        let before = take.clone();
+        if !change(take) {
+            self.tell("Nothing of the take would remain.", true);
+            return;
+        }
+        if *take == before {
+            return;
+        }
+        let now = Instant::now();
+        let same = self.last_change.as_ref().is_some_and(|(w, at)| w == what && now - *at < Duration::from_secs(1));
+        if !same || what.is_empty() {
+            self.undo.push(before);
+        }
+        self.last_change = Some((what.to_owned(), now));
+        self.redo.clear();
+        self.touch();
+        self.replay = Some(now);
+    }
+
+    pub fn cut(&mut self) {
+        if let Some(part) = self.selection {
+            self.leave_out(part);
+        }
+    }
+
+    /// Cuts everything before the place being heard, or everything after it.
+    pub fn trim(&mut self, start: bool) {
+        self.leave_out(if start { (0.0, self.at) } else { (self.at, self.length()) });
+    }
+
+    fn leave_out(&mut self, part: Span) {
+        self.change("", |t| t.cut(part));
+        self.selection = None;
+    }
+
+    /// Whether something in the selection was cut.
+    pub fn can_restore(&self) -> bool {
+        let (Some((from, to)), Some(take)) = (self.selection, self.current()) else { return false };
+        take.cuts().iter().any(|(a, b)| *a < to && *b > from)
+    }
+
+    pub fn restore(&mut self) {
+        let Some(part) = self.selection.take() else { return };
+        self.change("", |t| {
+            t.restore(part);
+            true
+        });
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty() && !self.recording()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty() && !self.recording()
+    }
+
+    pub fn undo(&mut self) {
+        if self.can_undo()
+            && let Some(old) = self.undo.pop()
+            && let Some(now) = self.swap(old)
+        {
+            self.redo.push(now);
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if self.can_redo()
+            && let Some(old) = self.redo.pop()
+            && let Some(now) = self.swap(old)
+        {
+            self.undo.push(now);
+        }
+    }
+
+    /// Markers stay as they are: they have buttons of their own.
+    fn swap(&mut self, old: Take) -> Option<Take> {
+        let number = self.take;
+        let take = self.episodes.get_mut(self.episode?)?.info.takes.iter_mut().find(|t| Some(t.number) == number)?;
+        let mut now = std::mem::replace(take, old);
+        std::mem::swap(&mut take.markers, &mut now.markers);
+        (self.selection, self.last_change) = (None, None);
+        self.touch();
+        self.replay = Some(Instant::now());
+        Some(now)
+    }
+
+    /// Begins or ends the selection at the place being heard.
+    pub fn mark(&mut self, start: bool) {
+        let (from, to) = self.selection.unwrap_or((0.0, self.length()));
+        let part = if start { (self.at, to.max(self.at)) } else { (from.min(self.at), self.at) };
+        self.selection = (part.1 > part.0).then_some(part);
+    }
+
+    /// Shows a shorter part from 0 up to 1, or a longer one above it. `around` stays in its place.
+    pub fn zoom(&mut self, factor: f64, around: f64) {
+        let (from, to) = self.view;
+        let length = self.length().max(CLOSEST);
+        let wide = ((to - from) * factor).clamp(CLOSEST, length);
+        let part = ((around - from) / (to - from)).clamp(0.0, 1.0);
+        self.look(around - wide * part, wide);
+    }
+
+    pub fn look(&mut self, from: f64, wide: f64) {
+        let from = from.clamp(0.0, (self.length().max(CLOSEST) - wide).max(0.0));
+        self.view = (from, from + wide);
+    }
+
+    pub fn step(&mut self, seconds: f64) {
+        self.go_to((self.at + seconds).clamp(0.0, self.length()));
+        self.follow();
+    }
+
+    /// Keeps the place being heard in the window.
+    fn follow(&mut self) {
+        let (from, to) = self.view;
+        if self.at < from || self.at > to {
+            self.look(self.at - (to - from) * 0.05, to - from);
+        }
+    }
+
+    pub fn current(&self) -> Option<&Take> {
+        self.episode()?.info.takes.iter().find(|t| Some(t.number) == self.take)
+    }
+
+    fn files(&self) -> Option<Vec<PathBuf>> {
+        Some(self.episode()?.paths(self.current()?))
+    }
+
+    pub fn playing(&self) -> bool {
+        self.player.is_some()
+    }
+
+    pub fn play_or_pause(&mut self) {
+        if self.player.take().is_some() || self.recording() {
+            return;
+        }
+        let Some(sound) = self.sound() else { return };
+        let end = sound.pieces.iter().map(|(a, b)| b - a).sum::<f64>();
+        if after_cuts(&sound.pieces, self.at) >= end - 0.05 {
+            self.at = 0.0;
+        }
+        self.player = self.attempt(Player::start(&sound, self.at, None));
+    }
+
+    pub fn go_to(&mut self, seconds: f64) {
+        self.at = seconds;
+        if self.player.take().is_some() {
+            self.play_or_pause();
+        }
+    }
+
+    // Finishing and publishing
+
+    /// There is an MP3 of what the editor shows.
+    pub fn has_export(&self) -> bool {
+        let (Some(show), Some(episode), Some(take)) = (self.show(), self.episode(), self.current()) else { return false };
+        self.finishing.is_none() && episode.is_made_from(&show.info, take)
+    }
+
+    /// There is one, but something was changed since.
+    pub fn outdated(&self) -> bool {
+        !self.has_export() && self.episode().is_some_and(|e| e.export().is_file())
+    }
+
+    pub fn make_mp3(&mut self) {
+        let (Some(show), Some(episode), Some(take)) = (self.show(), self.episode(), self.current()) else { return };
+        if !self.busy() {
+            let made = Made { take: take.number, seconds: 0.0, recipe: episode.recipe(&show.info, take) };
+            self.finishing = Some(work::finish(show.clone(), episode.clone(), take.clone()));
+            self.making = Some(made);
+        }
+    }
+
+    pub fn publish(&mut self, accepted: Option<String>) {
+        if self.busy() || !self.has_export() {
+            return;
+        }
+        self.touch();
+        self.flush();
+        (self.question, self.public) = (None, None);
+        let checked = self.server.check();
+        if self.attempt(checked).is_none() {
+            return;
+        }
+        if self.secret.0.is_empty() {
+            self.secret = self.server.saved_secret().unwrap_or_default();
+        }
+        let (Some(show), Some(episode)) = (self.show().cloned(), self.episode().cloned()) else { return };
+        let seconds = episode.info.made.as_ref().map_or(0.0, |m| m.seconds);
+        let trust = Trust { known_hosts: self.folder.join("known_hosts"), accepted };
+        let (server, secret) = (self.server.clone(), self.secret.clone());
+        self.sending = Some(work::publish(Shipment { show, episode, seconds, server, secret, trust }));
+    }
+
+    fn sent(&mut self, sent: Sent) {
+        match sent {
+            Sent::Unknown { fingerprint } => self.question = Some(fingerprint),
+            Sent::Failed(e) => self.tell(e, true),
+            Sent::Done(done, public) => {
+                let Some(episode) = self.episode.and_then(|i| self.episodes.get_mut(i)) else { return };
+                episode.info.published = Some(done);
+                let result = episode.save();
+                if self.attempt(result).is_none() {
+                    return;
+                }
+                self.public = Some(public);
+                // Only a password that worked is worth keeping.
+                let kept = if self.secret.0.is_empty() { Ok(()) } else { self.server.save_secret(&self.secret) };
+                if self.attempt(kept).is_some() {
+                    self.tell("Published. The server confirmed the episode and the feed.", false);
+                }
+            }
+        }
+    }
+
+    // Every frame
+
+    pub fn update(&mut self, seconds: f32) {
+        if self.room == Room::Record {
+            let devices = self.devices.get_or_insert_with(watch_inputs);
+            if let Some(list) = devices.try_iter().last() {
+                match list {
+                    Ok(list) => self.inputs = list,
+                    Err(e) => self.tell(format!("{e:#}"), true),
+                }
+            }
+        } else {
+            self.devices = None;
+        }
+        self.listen(seconds);
+        self.hear();
+        self.sounds();
+        if let Some(done) = self.importing.as_ref().and_then(Job::poll) {
+            self.importing = None;
+            if let Some((folder, clips)) = self.attempt(done.map_err(anyhow::Error::msg)) {
+                self.imported(&folder, clips);
+            }
+        }
+        if self.record_for.is_some() && matches!(self.recorder, Recorder::Ready(_)) && self.obstacle().is_none() {
+            self.toggle_recording();
+            self.record_for = None;
+        }
+        if let Some(player) = &self.player {
+            self.at = player.position().min(self.current().map_or(0.0, |t| t.seconds()));
+            self.played = player.peak().max(self.played * 0.9);
+            if player.ended() {
+                self.player = None;
+            }
+            self.follow();
+        }
+        // Not while a control still moves, as each start takes a moment.
+        if self.replay.is_some_and(|r| r.elapsed() > Duration::from_millis(250)) {
+            self.replay = None;
+            self.go_to(self.at);
+        }
+        if let Some(done) = self.outlining.as_ref().and_then(Job::poll) {
+            self.outlining = None;
+            self.outlines = done.unwrap_or_default();
+        }
+        if let Some(done) = self.finishing.as_ref().and_then(Job::poll) {
+            self.finishing = None;
+            let done = done.map_err(anyhow::Error::msg).and_then(|r| r);
+            let made = self.making.take();
+            if let Some(finished) = self.attempt(done) {
+                if let Some(episode) = self.episode.and_then(|i| self.episodes.get_mut(i)) {
+                    episode.info.made = made.map(|m| Made { seconds: finished.seconds, ..m });
+                    let result = episode.save();
+                    self.attempt(result);
+                }
+                self.finished = Some(finished);
+            }
+        }
+        if let Some(done) = self.painting.as_ref().and_then(Job::poll) {
+            (self.painting, self.new_cover) = (None, false);
+            self.painted(done.map_err(anyhow::Error::msg).and_then(|r| r));
+        }
+        if let Some(done) = self.sending.as_ref().and_then(Job::poll) {
+            self.sending = None;
+            match done {
+                Ok(sent) => self.sent(sent),
+                Err(e) => self.tell(e, true),
+            }
+        }
+        if self.settings != self.saved {
+            self.touch();
+        }
+        if self.changed.is_some_and(|c| c.elapsed() > Duration::from_secs(1)) {
+            self.flush();
+        }
+        let old =
+            |n: &mut News| n.since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(if n.bad { 20 } else { 6 });
+        if self.news.as_mut().is_some_and(old) {
+            self.news = None;
+        }
+    }
+
+    /// Something moves that has to be drawn.
+    pub fn alive(&self) -> bool {
+        self.input.is_some()
+            || self.player.is_some()
+            || self.finishing.is_some()
+            || self.sending.is_some()
+            || self.outlining.is_some()
+            || self.painting.is_some()
+            || self.importing.is_some()
+            || !self.shots.is_empty()
+    }
+
+    /// Loudness for the booth, 0 to 1.
+    pub fn voice(&self) -> f32 {
+        let loudest = self.levels.iter().fold(0.0f32, |m, l| m.max(l.now));
+        crate::parts::scale(if self.playing() { self.played } else { loudest })
+    }
+
+    /// Finishes a running take before the program ends.
+    pub fn close(&mut self) {
+        self.silence();
+        if let (true, Some(input)) = (self.recording(), &self.input) {
+            input.stop();
+            let deadline = Instant::now() + Duration::from_secs(4);
+            while self.recording() && Instant::now() < deadline {
+                self.listen(0.0);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        self.input = None;
+        self.touch();
+        self.flush();
+    }
+}
