@@ -221,6 +221,8 @@ pub struct Screen {
     pub index: usize,
     pub name: String,
     pub pixels: (u32, u32),
+    /// Where it is among the others, in points of the system.
+    pub place: Rect,
     /// PodBooth's own window is on it.
     pub here: bool,
 }
@@ -392,10 +394,23 @@ impl Prompter {
         if !self.on || ctx.embed_viewports() {
             return;
         }
+        #[cfg(target_os = "macos")]
+        cover_menu_bar(
+            &settings.people.iter().filter(|p| self.chosen(p).is_some_and(|s| !s.here)).map(title).collect::<Vec<_>>(),
+        );
         for (seat, person) in self.seats.iter().zip(&settings.people).filter(|(s, _)| !s.closed) {
-            let title = format!("Teleprompter: {}", person.name);
-            let look = ViewportBuilder::default().with_title(title).with_active(false);
+            let look = ViewportBuilder::default().with_title(title(person)).with_active(false);
             let look = match self.chosen(person) {
+                // The Mac may keep its menu bar above whatever fills a screen, so there we cover the screen ourselves.
+                Some(screen) if cfg!(target_os = "macos") && !screen.here => {
+                    let zoom = ctx.zoom_factor();
+                    let (at, size) = (screen.place.min / zoom, screen.place.size() / zoom);
+                    look.with_position(at)
+                        .with_inner_size(size)
+                        .with_decorations(false)
+                        .with_has_shadow(false)
+                        .with_resizable(false)
+                }
                 Some(screen) => look.with_monitor(screen.index).with_decorations(false),
                 None if person.screen == WINDOW => look.with_inner_size([960.0, 540.0]),
                 // It opens as soon as the screen is there.
@@ -428,6 +443,10 @@ impl Prompter {
     }
 }
 
+fn title(person: &Person) -> String {
+    format!("Teleprompter: {}", person.name)
+}
+
 /// Whose turn a paragraph begins, as in "Person 2: Good evening". "Everyone:" gives it back to all.
 fn speaker<'a>(paragraph: &str, all: &'a [String]) -> Option<Option<&'a str>> {
     let name = paragraph.split_once(':')?.0.trim();
@@ -453,6 +472,28 @@ fn wrap(ctx: &Context, reading: &Reading, size: f32) -> Vec<Line> {
         }));
     }
     lines
+}
+
+/// Above the menu bar and the Dock, on the screens that are only for reading.
+#[cfg(target_os = "macos")]
+fn cover_menu_bar(titles: &[String]) {
+    use objc2_app_kit::{NSApplication, NSPopUpMenuWindowLevel, NSWindowStyleMask};
+    let Some(main) = objc2_foundation::MainThreadMarker::new() else { return };
+    for window in NSApplication::sharedApplication(main).windows() {
+        let bare = !window.styleMask().contains(NSWindowStyleMask::Titled);
+        if !bare || !titles.contains(&window.title().to_string()) {
+            continue;
+        }
+        if window.level() != NSPopUpMenuWindowLevel {
+            window.setLevel(NSPopUpMenuWindowLevel);
+        }
+        // New windows are pushed below the menu bar, so it gets its whole screen only now.
+        if let Some(whole) = window.screen().map(|s| s.frame())
+            && window.frame() != whole
+        {
+            window.setFrame_display(whole, true);
+        }
+    }
 }
 
 /// The script as one sees it on every screen.
@@ -533,7 +574,10 @@ fn screens(window: &winit::window::Window) -> Vec<Screen> {
             name = format!("{name} ({})", same + 1);
         }
         let pixels = (monitor.size().width, monitor.size().height);
-        all.push(Screen { index, name, pixels, here: here.as_ref() == Some(&monitor) });
+        let scale = monitor.scale_factor();
+        let (at, size) = (monitor.position().to_logical::<f32>(scale), monitor.size().to_logical::<f32>(scale));
+        let place = Rect::from_min_size(pos2(at.x, at.y), vec2(size.width, size.height));
+        all.push(Screen { index, name, pixels, place, here: here.as_ref() == Some(&monitor) });
     }
     all
 }

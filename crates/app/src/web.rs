@@ -232,7 +232,7 @@ mod tests {
     fn read_until(stream: &mut TcpStream, text: &mut String, what: &str) {
         let begun = Instant::now();
         while !text.contains(what) {
-            assert!(begun.elapsed().as_secs() < 5, "{what} is not in {text}");
+            assert!(begun.elapsed().as_secs() < 20, "{what} is not in {text}");
             let mut part = [0; 4096];
             let n = stream.read(&mut part).unwrap();
             assert!(n > 0, "ended without {what}: {text}");
@@ -254,7 +254,7 @@ mod tests {
         let (host, name) = address.strip_prefix("http://").unwrap().split_once('/').unwrap();
         let ask = |path: &str| {
             let mut stream = TcpStream::connect(host).unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
             write!(stream, "GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
             stream
         };

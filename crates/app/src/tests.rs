@@ -378,7 +378,7 @@ fn the_teleprompter_rolls_and_keeps_its_place() {
     harness.key_press(egui::Key::PageDown);
     harness.run_steps(3);
     let at = look().scroll.now();
-    assert!(at >= 4.0, "{at}");
+    assert!((3.99..4.01).contains(&at), "{at}");
     // Larger letters: other lines, the same place in the text.
     let part = at / look().lines.len() as f64;
     state(&mut harness).settings.prompter.people[0].size = 9.0;
@@ -400,7 +400,8 @@ fn the_teleprompter_rolls_and_keeps_its_place() {
 #[test]
 fn the_wizard_notices_a_new_screen() {
     use crate::prompter::Screen;
-    let screen = |index, name: &str, here| Screen { index, name: name.into(), pixels: (1920, 1080), here };
+    let screen =
+        |index, name: &str, here| Screen { index, name: name.into(), pixels: (1920, 1080), place: egui::Rect::ZERO, here };
     let folder = folder("wizard");
     let mut harness = window(&folder, 1180.0, 760.0);
     type_in(&mut harness, "Name of the show", "Friday Night Talk");
