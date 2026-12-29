@@ -30,7 +30,7 @@ Read from the code of Studio 0.4 and DSPEncoder 1.x on 2026-12-29. Nothing was r
 | Podcast website | Web studio | Ported | 5 |
 | Remote guests | Web: guest records locally, no live sound | Live sound, plus local recording for quality | 6 |
 | Live streaming | DSPEncoder2 | Reused, to Mcaster1DNAS, Icecast2 and Shoutcast | 6 |
-| Video, ads | Web studio | Later, decided separately | - |
+| Video, ads | Web studio | Later, decided separately; video is evaluated in `VIDEO.md` | - |
 
 ## Not to repeat
 

@@ -49,4 +49,6 @@ A phase is done when its exit test passed with printed proof and Dave has tried 
 
 ## Open
 
+Video for vloggers and video podcasters: see `VIDEO.md`.
+
 Free, or paid parts later? The online services of phase 5 cost money to run.
