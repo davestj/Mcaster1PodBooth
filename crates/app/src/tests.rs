@@ -8,6 +8,7 @@ use egui_kittest::{Harness, kittest::Queryable};
 use podbooth_codecs::TakeWriter;
 use podbooth_core::Clip;
 
+use crate::state::{Mic, tracks};
 use crate::state::{Room, State};
 use crate::window::View;
 
@@ -339,4 +340,12 @@ fn an_episode_goes_to_a_server() {
     let _ = sshd.kill();
     let _ = sshd.wait();
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn inputs_become_tracks() {
+    let mic = |on, name: &str, stereo| Mic { on, name: name.into(), stereo };
+    let mics = [mic(true, "Mixer", true), mic(true, "Unused", false), mic(false, "Off", false), mic(true, "Guest", true)];
+    // The last input has no partner, so it stays alone.
+    assert_eq!(tracks(&mics), [("Mixer".to_owned(), vec![0, 1]), ("Guest".to_owned(), vec![3])]);
 }

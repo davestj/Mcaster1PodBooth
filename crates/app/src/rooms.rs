@@ -434,10 +434,20 @@ fn microphones(ui: &mut Ui, state: &mut State, size: Size) {
     let columns = if size == Size::Regular && levels.len() > 1 { 2 } else { 1 };
     let mics = state.mics();
     let count = mics.len();
-    let mut pairs: Vec<_> = mics.iter_mut().zip(&levels).enumerate().collect();
-    for line in pairs.chunks_mut(columns) {
+    // The second input of a stereo track has no row of its own.
+    let mut next = 0;
+    let mut rows = Vec::new();
+    for (i, mic) in mics.iter_mut().enumerate() {
+        if i == next {
+            next += mic.inputs(i, count);
+            rows.push((i, mic));
+        }
+    }
+    for line in rows.chunks_mut(columns) {
         ui.columns(columns, |uis| {
-            for (ui, (i, (mic, level))) in uis.iter_mut().zip(line) {
+            for (ui, (i, mic)) in uis.iter_mut().zip(line) {
+                let levels = levels.get(*i..*i + mic.inputs(*i, count)).unwrap_or_default();
+                let Some(level) = levels.iter().max_by(|a, b| a.held.total_cmp(&b.held)) else { continue };
                 ui.horizontal(|ui| {
                     if count > 1 {
                         let name = format!("Record input {}", *i + 1);
@@ -452,13 +462,32 @@ fn microphones(ui: &mut Ui, state: &mut State, size: Size) {
                         .margin(vec2(8.0, 7.0))
                         .char_limit(40);
                     ui.add_enabled(!recording, edit).on_hover_text("Who speaks here");
+                    if *i + 1 < count {
+                        let button = ui.add_enabled(!recording, eframe::egui::Button::selectable(mic.stereo, "Stereo"));
+                        let about = format!(
+                            "Records inputs {} and {} together, as left and right: a mixer or a stereo microphone",
+                            *i + 1,
+                            *i + 2
+                        );
+                        if button.on_hover_text(about).clicked() {
+                            mic.stereo = !mic.stereo;
+                        }
+                    }
                     let (word, color) = parts::verdict(level);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_sized(
                             vec2(64.0, 20.0),
                             eframe::egui::Label::new(RichText::new(word).size(theme::SMALL).color(color)),
                         );
-                        parts::meter(ui, level, 22.0);
+                        if let [left, right] = levels {
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                parts::meter(ui, left, 10.0);
+                                parts::meter(ui, right, 10.0);
+                            });
+                        } else {
+                            parts::meter(ui, level, 22.0);
+                        }
                     });
                 });
             }

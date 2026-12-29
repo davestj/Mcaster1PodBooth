@@ -68,20 +68,21 @@ impl Profile {
     }
 }
 
-/// Everything that is done to one microphone.
+/// Everything that is done to one microphone, which has one side or two.
 pub struct Chain {
-    low: Option<LowCut>,
-    noise: Option<Denoise>,
+    low: Vec<LowCut>,
+    noise: Vec<Denoise>,
     level: Option<Leveler>,
     gain: f32,
 }
 
 impl Chain {
-    pub fn new(voice: &Voice, profile: &Profile, rate: u32) -> Self {
+    pub fn new(voice: &Voice, profile: &Profile, rate: u32, sides: usize) -> Self {
         let noise = voice.noise > 0.0 && !profile.noise.is_empty();
+        let of = |used: bool| 0..if used { sides } else { 0 };
         Self {
-            low: voice.low_cut.then(|| LowCut::new(rate)),
-            noise: noise.then(|| Denoise::new(&profile.noise, voice.noise.min(1.0))),
+            low: of(voice.low_cut).map(|_| LowCut::new(rate)).collect(),
+            noise: of(noise).map(|_| Denoise::new(&profile.noise, voice.noise.min(1.0))).collect(),
             level: profile.voice.filter(|_| voice.even).map(|v| Leveler::new(v, rate)),
             gain: if voice.mute { 0.0 } else { 10f32.powf(voice.gain / 20.0) },
         }
@@ -94,26 +95,23 @@ impl Chain {
 
     /// Samples that come out later than they went in.
     pub fn delay(&self) -> usize {
-        self.noise.as_ref().map_or(0, |n| n.shape.len() - n.hop)
+        self.noise.first().map_or(0, |n| n.shape.len() - n.hop)
     }
 
     /// Samples that have to follow the last one, so that it comes out.
     pub fn rest(&self) -> usize {
-        self.noise.as_ref().map_or(0, |n| n.shape.len())
+        self.noise.first().map_or(0, |n| n.shape.len())
     }
 
-    pub fn feed(&mut self, mut sound: Vec<f32>) -> Vec<f32> {
-        if let Some(low) = &mut self.low {
-            low.apply(&mut sound);
-        }
-        if let Some(noise) = &mut self.noise {
-            sound = noise.feed(&sound);
-        }
+    /// Takes and gives one part for each side.
+    pub fn feed(&mut self, mut sound: Vec<Vec<f32>>) -> Vec<Vec<f32>> {
+        sound.iter_mut().zip(&mut self.low).for_each(|(s, low)| low.apply(s));
+        sound.iter_mut().zip(&mut self.noise).for_each(|(s, noise)| *s = noise.feed(s));
         if let Some(level) = &mut self.level {
             level.apply(&mut sound);
         }
         if self.gain != 1.0 {
-            sound.iter_mut().for_each(|s| *s *= self.gain);
+            sound.iter_mut().flatten().for_each(|s| *s *= self.gain);
         }
         sound
     }
@@ -251,7 +249,7 @@ impl Denoise {
     }
 }
 
-/// Brings a voice to [`TARGET`] and holds back its loud moments.
+/// Brings a voice to [`TARGET`] and holds back its loud moments, on both sides alike.
 struct Leveler {
     gain: f32,
     attack: f32,
@@ -266,12 +264,12 @@ impl Leveler {
         Self { gain: 10f32.powf(gain / 20.0), attack: part(0.008), release: part(0.18), power: 0.0 }
     }
 
-    fn apply(&mut self, sound: &mut [f32]) {
+    fn apply(&mut self, sound: &mut [Vec<f32>]) {
         const RATIO: f32 = 3.0;
         const KNEE: f32 = 8.0;
-        for s in sound {
-            *s *= self.gain;
-            let now = *s * *s;
+        for i in 0..sound.first().map_or(0, Vec::len) {
+            sound.iter_mut().for_each(|side| side[i] *= self.gain);
+            let now = sound.iter().map(|side| side[i] * side[i]).sum::<f32>() / sound.len() as f32;
             self.power += (now - self.power) * if now > self.power { self.attack } else { self.release };
             let over = 10.0 * self.power.max(1e-12).log10() - TARGET;
             let over = match over {
@@ -279,7 +277,8 @@ impl Leveler {
                 o if o < KNEE / 2.0 => (o + KNEE / 2.0).powi(2) / (2.0 * KNEE),
                 o => o,
             };
-            *s *= 10f32.powf(-over * (1.0 - 1.0 / RATIO) / 20.0);
+            let less = 10f32.powf(-over * (1.0 - 1.0 / RATIO) / 20.0);
+            sound.iter_mut().for_each(|side| side[i] *= less);
         }
     }
 }
@@ -310,13 +309,13 @@ mod tests {
 
     fn run(voice: &Voice, sound: &[f32]) -> Vec<f32> {
         let windows: Vec<Vec<f32>> = sound.chunks_exact(window(RATE)).map(<[f32]>::to_vec).collect();
-        let mut chain = Chain::new(voice, &Profile::new(&windows), RATE);
+        let mut chain = Chain::new(voice, &Profile::new(&windows), RATE, 1);
         let mut out = Vec::new();
         for part in sound.chunks(1000) {
-            out.extend(chain.feed(part.to_vec()));
+            out.extend(chain.feed(vec![part.to_vec()]).remove(0));
         }
         let rest = chain.rest();
-        out.extend(chain.feed(vec![0.0; rest]));
+        out.extend(chain.feed(vec![vec![0.0; rest]]).remove(0));
         out[chain.delay()..chain.delay() + sound.len()].to_vec()
     }
 
@@ -365,6 +364,20 @@ mod tests {
             db(seconds(&out, 0.5, 1.0)) - db(&tone)
         };
         assert!(level(20.0) < -22.0 && level(200.0) > -0.3, "{} and {}", level(20.0), level(200.0));
+    }
+
+    /// One side is quieter; it has to stay so by the same amount.
+    #[test]
+    fn a_stereo_voice_stays_at_its_place() {
+        let n = RATE as usize * 8;
+        let left: Vec<f32> = voice(n, 0.2).iter().zip(hiss(n, 0.0005)).map(|(a, b)| a + b).collect();
+        let right: Vec<f32> = left.iter().map(|s| s * 0.5).collect();
+        let windows: Vec<Vec<f32>> =
+            [&left, &right].iter().flat_map(|s| s.chunks_exact(window(RATE)).map(<[f32]>::to_vec)).collect();
+        let voice = Voice { even: true, low_cut: true, ..Voice::default() };
+        let mut chain = Chain::new(&voice, &Profile::new(&windows), RATE, 2);
+        let out = chain.feed(vec![left, right]);
+        assert!(out[0].iter().zip(&out[1]).all(|(l, r)| (l * 0.5 - r).abs() < 1e-5));
     }
 
     #[test]

@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Acquire, Ord
 
 use anyhow::{Result, ensure};
 use cpal::traits::{DeviceTrait, StreamTrait};
+use podbooth_codecs::Frame;
+
 use cpal::{BufferSize, SampleFormat, StreamConfig, SupportedBufferSize};
 
 const RING: usize = 1 << 15;
@@ -19,41 +21,43 @@ const HOWL_SECONDS: f32 = 0.5;
 
 /// Where the microphones of an input can be heard.
 pub(crate) struct Tap {
-    ring: Vec<AtomicU32>,
+    /// Left and right, in one so that they stay together.
+    ring: Vec<AtomicU64>,
     /// Frames since the input was opened.
     written: AtomicU64,
     /// Of the last callback.
     block: AtomicU32,
     /// Nanoseconds from the microphone to the callback.
     age: AtomicU64,
-    /// One bit for each input that is heard.
-    pub picked: AtomicU64,
+    /// One bit for each input that is heard, on the left and on the right.
+    pub picked: [AtomicU64; 2],
 }
 
 impl Tap {
     pub fn new() -> Self {
         Self {
-            ring: (0..RING).map(|_| AtomicU32::new(0)).collect(),
+            ring: (0..RING).map(|_| AtomicU64::new(0)).collect(),
             written: AtomicU64::new(0),
             block: AtomicU32::new(0),
             age: AtomicU64::new(0),
-            picked: AtomicU64::new(0),
+            picked: Default::default(),
         }
     }
 
-    /// From the microphone's callback: one sample for each frame.
-    pub fn write(&self, sound: impl ExactSizeIterator<Item = f32>, age: u64) {
+    /// From the microphone's callback.
+    pub fn write(&self, sound: impl ExactSizeIterator<Item = Frame>, age: u64) {
         let (at, count) = (self.written.load(Relaxed), sound.len() as u64);
-        for (s, i) in sound.zip(at..) {
-            self.ring[i as usize % RING].store(s.to_bits(), Relaxed);
+        for ([l, r], i) in sound.zip(at..) {
+            self.ring[i as usize % RING].store(u64::from(l.to_bits()) << 32 | u64::from(r.to_bits()), Relaxed);
         }
         self.block.store(count as u32, Relaxed);
         self.age.store(age, Relaxed);
         self.written.store(at + count, Release);
     }
 
-    fn get(&self, frame: u64) -> f32 {
-        f32::from_bits(self.ring[frame as usize % RING].load(Relaxed))
+    fn get(&self, frame: u64) -> Frame {
+        let both = self.ring[frame as usize % RING].load(Relaxed);
+        [f32::from_bits((both >> 32) as u32), f32::from_bits(both as u32)]
     }
 }
 
@@ -76,8 +80,8 @@ impl Follower {
         Self { ratio: rate / f64::from(to), rate, at: None, behind: 0.0, ease: 0.0, gaps: 0 }
     }
 
-    fn fill(&mut self, tap: &Tap, out: &mut [f32]) {
-        out.fill(0.0);
+    fn fill(&mut self, tap: &Tap, out: &mut [Frame]) {
+        out.fill([0.0; 2]);
         let (written, block) = (tap.written.load(Acquire) as f64, f64::from(tap.block.load(Relaxed)));
         let need = out.len() as f64 * self.ratio * 1.01 + 3.0;
         let wanted = need + block / 2.0 + SPARE * self.rate;
@@ -99,9 +103,11 @@ impl Follower {
             let (i, t) = (at as u64, at.fract() as f32);
             let [a, b, c, d] = [i - 1, i, i + 1, i + 2].map(|i| tap.get(i));
             // A curve through four samples.
-            let value = b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)));
+            let curve = |a: f32, b: f32, c: f32, d: f32| {
+                b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+            };
             self.ease = (self.ease + 200.0 / self.rate as f32).min(1.0);
-            *s = value * self.ease;
+            *s = [0, 1].map(|side| curve(a[side], b[side], c[side], d[side]) * self.ease);
             at += step;
         }
         self.at = Some(at);
@@ -143,7 +149,7 @@ impl Monitor {
             gaps: AtomicU32::new(0),
         });
         let mut follower = Follower::new(from, rate);
-        let mut mono = [0.0f32; 1024];
+        let mut both = [[0.0f32; 2]; 1024];
         let mut loud = 0.0f32;
         let (s, lost) = (shared.clone(), shared.clone());
         let stream = device.build_output_stream(
@@ -154,14 +160,14 @@ impl Monitor {
                     return;
                 }
                 let gain = f32::from_bits(s.gain.load(Relaxed));
-                for part in out.chunks_mut(mono.len() * channels) {
-                    let sound = &mut mono[..part.len() / channels];
+                for part in out.chunks_mut(both.len() * channels) {
+                    let sound = &mut both[..part.len() / channels];
                     follower.fill(&tap, sound);
                     let mut power = 0.0;
                     for (frame, value) in part.chunks_exact_mut(channels).zip(sound.iter()) {
-                        let value = (value * gain).clamp(-1.0, 1.0);
-                        power += value * value;
-                        frame.iter_mut().take(2).for_each(|c| *c = value);
+                        let value = value.map(|s| (s * gain).clamp(-1.0, 1.0));
+                        power += (value[0] * value[0]).max(value[1] * value[1]);
+                        crate::put(value, frame);
                     }
                     let frames = sound.len().max(1) as f32;
                     loud = if (power / frames).sqrt() > HOWL { loud + frames / rate as f32 } else { 0.0 };
@@ -238,10 +244,10 @@ mod tests {
             (96_000, 44_100, 256, 128, 1.0001),
         ] {
             let (tap, mut follower) = (Tap::new(), Follower::new(from, to));
-            let tone = |i: u64| (i as f64 * 300.0 / f64::from(from) * std::f64::consts::TAU).sin() as f32 * 0.5;
+            let tone = |i: u64| [(i as f64 * 300.0 / f64::from(from) * std::f64::consts::TAU).sin() as f32 * 0.5, 0.0];
             let (mut written, mut heard, mut most) = (0u64, 0u64, 0.0f64);
             let mut all = Vec::new();
-            let mut part = vec![0.0; output];
+            let mut part = vec![[0.0; 2]; output];
             while heard < u64::from(to) * 20 {
                 let now = heard as f64 / f64::from(to) * drift;
                 while (written + input) as f64 / f64::from(from) <= now {
@@ -249,7 +255,10 @@ mod tests {
                     written += input;
                 }
                 follower.fill(&tap, &mut part);
-                all.extend_from_slice(&part);
+                all.extend(part.iter().map(|[l, r]| {
+                    assert_eq!(*r, 0.0);
+                    *l
+                }));
                 heard += output as u64;
                 if heard > u64::from(to) * 5 {
                     most = most.max(follower.behind / f64::from(from));

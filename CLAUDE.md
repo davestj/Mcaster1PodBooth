@@ -34,6 +34,6 @@ Standalone podcast studio in Rust. Read `docs/REQUIREMENTS.md`, `docs/DESIGN.md`
 - Each microphone goes through `Chain` in `dsp`, after cutting and before mixing. What was heard in Edit is what the MP3 holds.
 - Anything new that is heard or shown in the MP3 belongs in `Episode::recipe`, or an old MP3 would count as up to date.
 - Never set the size of a device's callbacks while we use that device: macOS locks up or falls silent. `Input` and `Monitor` keep to that, and `State::quiet` holds them back while something plays.
-- Sounds are copied into `sounds/` of the show in stereo at -17 LUFS, which is -20 on each side like a voice. Every finished file is stereo at -16 LUFS and 128 kbps, with the voices in the middle; recordings stay one channel per microphone. `Mix` lays them below the voices; the soundboard only notes a `Cue` in the take, so its sounds can still be moved out later.
+- Sounds are copied into `sounds/` of the show in stereo at -17 LUFS, which is -20 on each side like a voice. Every finished file is stereo at -16 LUFS and 128 kbps, with the voices in the middle; recordings have one channel for each microphone, or two for a stereo track. `Mix` lays them below the voices; the soundboard only notes a `Cue` in the take, so its sounds can still be moved out later.
 - Tests that need the soundboard to be heard: output to "Loopback Audio", never to the loudspeakers.
 - Never change the sample rate of a device: every other program would hear it.

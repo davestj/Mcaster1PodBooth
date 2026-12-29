@@ -7,6 +7,7 @@ mod play;
 mod record;
 
 pub use monitor::Monitor;
+pub(crate) use play::put;
 pub use play::{Player, Shot};
 pub use record::{Event, Input, InputFormat, InputSettings, Part, Take, record};
 

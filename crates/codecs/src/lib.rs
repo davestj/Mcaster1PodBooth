@@ -283,29 +283,30 @@ struct Lane {
     voice: Voice,
     profile: Profile,
     chain: Chain,
-    ready: VecDeque<f32>,
+    /// For each side.
+    ready: Vec<VecDeque<f32>>,
     skip: usize,
 }
 
 impl Lane {
     fn new(mut reader: TakeReader, voice: Voice, pieces: Vec<(u64, u64)>, length: u64, music: bool) -> Result<Self> {
         let profile = if music || Chain::needs_profile(&voice) { study(&mut reader)? } else { Profile::default() };
-        let rate = reader.rate;
+        let (rate, sides) = (reader.rate, sides(&reader));
         let mut lane = Self {
-            chain: Chain::new(&voice, &profile, rate),
+            chain: Chain::new(&voice, &profile, rate, sides),
             cutter: Cutter {
                 reader,
                 length,
                 pieces,
                 piece: 0,
                 at: 0,
-                tail: VecDeque::new(),
+                tail: Vec::new(),
                 fade: rate as usize / 100,
                 one: Vec::new(),
             },
             voice,
             profile,
-            ready: VecDeque::new(),
+            ready: vec![VecDeque::new(); sides],
             skip: 0,
         };
         lane.seek(0)?;
@@ -319,31 +320,44 @@ impl Lane {
     }
 
     fn seek(&mut self, frame: u64) -> Result<()> {
-        self.chain = Chain::new(&self.voice, &self.profile, self.cutter.reader.rate);
+        self.chain = Chain::new(&self.voice, &self.profile, self.cutter.reader.rate, self.ready.len());
         self.skip = self.chain.delay();
-        self.ready.clear();
+        self.ready.iter_mut().for_each(VecDeque::clear);
         self.cutter.seek(frame)
     }
 
     /// Adds to all voices as one, and to both sides.
     fn add(&mut self, talk: &mut [f32], out: &mut [Frame]) -> Result<()> {
-        while self.ready.len() < out.len() {
+        while self.ready[0].len() < out.len() {
             let mut sound = self.cutter.read(1 << 13)?;
             let end = sound.is_empty();
             if end {
-                sound = vec![0.0; self.chain.rest()];
+                sound = vec![vec![0.0; self.chain.rest()]; self.ready.len()];
             }
             let done = self.chain.feed(sound);
-            let late = self.skip.min(done.len());
+            let late = self.skip.min(done[0].len());
             self.skip -= late;
-            self.ready.extend(&done[late..]);
-            if end {
-                self.ready.resize(self.ready.len().max(out.len()), 0.0);
+            for (ready, done) in self.ready.iter_mut().zip(&done) {
+                ready.extend(&done[late..]);
+                if end {
+                    ready.resize(ready.len().max(out.len()), 0.0);
+                }
             }
         }
-        let [left, right] = sides_of(self.voice.side);
-        let ready = self.ready.drain(..out.len());
-        for ((one, frame), s) in talk.iter_mut().zip(out).zip(ready) {
+        let (side, count) = (self.voice.side, out.len());
+        if let [one, two] = self.ready.as_mut_slice() {
+            // Two sides have their places. Moving them turns the other one down.
+            let [left, right] = [(1.0 - side).clamp(0.0, 1.0), (1.0 + side).clamp(0.0, 1.0)];
+            for (((one, frame), l), r) in talk.iter_mut().zip(out).zip(one.drain(..count)).zip(two.drain(..count)) {
+                let (l, r) = (l * left, r * right);
+                *one += (l + r) / 2.0;
+                frame[0] += l;
+                frame[1] += r;
+            }
+            return Ok(());
+        }
+        let [left, right] = sides_of(side);
+        for ((one, frame), s) in talk.iter_mut().zip(out).zip(self.ready[0].drain(..count)) {
             *one += s;
             frame[0] += s * left;
             frame[1] += s * right;
@@ -352,12 +366,21 @@ impl Lane {
     }
 }
 
+/// A recording is of one microphone, or has a left and a right.
+fn sides(reader: &TakeReader) -> usize {
+    usize::from(reader.channels).min(2)
+}
+
+fn split(sound: &[f32], channels: u16, sides: usize) -> Vec<Vec<f32>> {
+    (0..sides).map(|side| sound.iter().skip(side).step_by(usize::from(channels)).copied().collect()).collect()
+}
+
 /// Listens to moments from all over a recording. The same ones each time, so that an episode
 /// sounds as it did in the editor.
 fn study(reader: &mut TakeReader) -> Result<Profile> {
     const PLACES: u64 = 240;
     const EACH: usize = 6;
-    let (size, channels) = (podbooth_dsp::window(reader.rate), usize::from(reader.channels));
+    let size = podbooth_dsp::window(reader.rate);
     let block = size * EACH;
     let places = (reader.frames / block as u64).clamp(1, PLACES);
     let (mut windows, mut sound) = (Vec::new(), Vec::new());
@@ -365,8 +388,9 @@ fn study(reader: &mut TakeReader) -> Result<Profile> {
         reader.seek(i * (reader.frames / places))?;
         sound.clear();
         reader.read(block, &mut sound)?;
-        let mono: Vec<f32> = sound.chunks_exact(channels).map(|f| f.iter().sum::<f32>() / channels as f32).collect();
-        windows.extend(mono.chunks_exact(size).map(<[f32]>::to_vec));
+        for side in split(&sound, reader.channels, sides(reader)) {
+            windows.extend(side.chunks_exact(size).map(<[f32]>::to_vec));
+        }
     }
     Ok(Profile::new(&windows))
 }
@@ -380,7 +404,7 @@ struct Cutter {
     piece: usize,
     at: u64,
     /// The sound that a cut interrupted fades out below what follows, so that no cut clicks.
-    tail: VecDeque<f32>,
+    tail: Vec<VecDeque<f32>>,
     fade: usize,
     one: Vec<f32>,
 }
@@ -398,7 +422,7 @@ impl Cutter {
             left -= to - from;
         }
         if frame == 0 && self.at > 0 {
-            self.tail = vec![0.0; self.fade].into();
+            self.tail = vec![vec![0.0; self.fade].into(); sides(&self.reader)];
         }
         self.move_to(self.at)
     }
@@ -408,42 +432,44 @@ impl Cutter {
         self.reader.seek(frame).context("moving in a recording")
     }
 
-    /// The next part. Empty at the end.
-    fn read(&mut self, frames: usize) -> Result<Vec<f32>> {
+    /// The next part, for each side. Nothing at the end.
+    fn read(&mut self, frames: usize) -> Result<Vec<Vec<f32>>> {
         while let Some((_, end)) = self.pieces.get(self.piece).copied() {
             if self.at >= end {
                 self.piece += 1;
                 if let Some((from, _)) = self.pieces.get(self.piece).copied() {
-                    self.tail = self.raw(self.fade)?.into();
+                    self.tail = self.raw(self.fade)?.into_iter().map(VecDeque::from).collect();
                     self.move_to(from)?;
                 }
                 continue;
             }
-            let mut out = self.raw(frames.min((end - self.at) as usize))?;
+            let count = frames.min((end - self.at) as usize);
+            let mut out = self.raw(count)?;
             let steps = self.fade as f32 + 1.0;
-            for s in &mut out {
-                let old = self.tail.len() as f32 / steps;
-                let Some(tail) = self.tail.pop_front() else { break };
-                *s = *s * (1.0 - old) + tail * old;
+            for (side, tail) in out.iter_mut().zip(&mut self.tail) {
+                for s in side {
+                    let old = tail.len() as f32 / steps;
+                    let Some(tail) = tail.pop_front() else { break };
+                    *s = *s * (1.0 - old) + tail * old;
+                }
             }
             if self.piece + 1 == self.pieces.len() && end < self.length {
-                for (s, at) in out.iter_mut().zip(self.at..) {
+                for (s, at) in out.iter_mut().flat_map(|side| side.iter_mut().zip(self.at..)) {
                     *s *= ((end - at) as f32 / steps).min(1.0);
                 }
             }
-            self.at += out.len() as u64;
+            self.at += count as u64;
             return Ok(out);
         }
         Ok(Vec::new())
     }
 
     /// Silence follows a recording that is shorter than the others.
-    fn raw(&mut self, frames: usize) -> Result<Vec<f32>> {
+    fn raw(&mut self, frames: usize) -> Result<Vec<Vec<f32>>> {
         self.one.clear();
         self.reader.read(frames, &mut self.one)?;
-        let channels = usize::from(self.reader.channels);
-        let mut out: Vec<f32> = self.one.chunks_exact(channels).map(|f| f.iter().sum::<f32>() / channels as f32).collect();
-        out.resize(frames, 0.0);
+        let mut out = split(&self.one, self.reader.channels, sides(&self.reader));
+        out.iter_mut().for_each(|side| side.resize(frames, 0.0));
         Ok(out)
     }
 }
@@ -476,6 +502,16 @@ mod tests {
             let mut sound = Sound::plain(std::slice::from_ref(&talker));
             sound.files[0].1.side = side;
             let frame = Mix::open(&sound).unwrap().read(48_000).unwrap()[24_000].map(|s| s * 8_388_608.0 / 800_000.0);
+            assert!((frame[0] - l).abs() < 0.001 && (frame[1] - r).abs() < 0.001, "{side}: {frame:?}");
+        }
+        // A mixer, louder on the left, stays as it was recorded, also with effects and after a cut.
+        let mixer = file("mixer.wav", 2, [800_000, 400_000].repeat(48_000));
+        for (side, l, r) in [(0.0, 1.0, 0.5), (-1.0, 1.0, 0.0), (0.5, 0.5, 0.5)] {
+            let mut sound = Sound { pieces: vec![(0.0, 0.2), (0.4, 1.0)], ..Sound::plain(std::slice::from_ref(&mixer)) };
+            sound.files[0].1 = Voice { side, noise: 1.0, even: true, ..Voice::default() };
+            let all = Mix::open(&sound).unwrap().read(48_000).unwrap();
+            assert_eq!(all.len(), 38_400);
+            let frame = all[24_000].map(|s| s * 8_388_608.0 / 800_000.0);
             assert!((frame[0] - l).abs() < 0.001 && (frame[1] - r).abs() < 0.001, "{side}: {frame:?}");
         }
         // Only on the left, and one from before sounds were kept in stereo.

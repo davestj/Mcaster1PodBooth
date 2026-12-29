@@ -116,9 +116,9 @@ pub struct Input {
 }
 
 impl Input {
-    /// Lets the inputs in `picked` be heard, one bit for each.
-    pub fn hear(&self, picked: u64) {
-        self.shared.tap.picked.store(picked, Relaxed);
+    /// Lets inputs be heard on the left and on the right, one bit for each.
+    pub fn hear(&self, picked: [u64; 2]) {
+        self.shared.tap.picked.iter().zip(picked).for_each(|(to, p)| to.store(p, Relaxed));
     }
 
     /// Plays what [`Input::hear`] picked, until it is dropped. `gain` is in dB. Nothing else of ours
@@ -446,10 +446,12 @@ fn open<T: SizedSample + Send + 'static>(
             frames += (input.len() / channels) as u64;
             data.callback_frames.store((input.len() / channels) as u32, Relaxed);
 
-            let picked = data.tap.picked.load(Relaxed);
+            let picked = [0, 1].map(|side: usize| data.tap.picked[side].load(Relaxed));
             let one = |f: &[T]| {
-                let heard = f.iter().take(64).enumerate().filter(|(c, _)| picked >> c & 1 == 1);
-                heard.map(|(_, s)| to_i24(*s) as f32 / 8_388_608.0).sum()
+                picked.map(|picked| {
+                    let heard = f.iter().take(64).enumerate().filter(|(c, _)| picked >> c & 1 == 1);
+                    heard.map(|(_, s)| to_i24(*s) as f32 / 8_388_608.0).sum()
+                })
             };
             data.tap.write(input.chunks_exact(channels).map(one), age.max(0) as u64);
 

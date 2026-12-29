@@ -14,7 +14,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let quick = rest.first().is_some_and(|r| r == "quick");
     let input = Input::open(InputSettings { device: Some(input.clone()), quick, ..Default::default() });
     let Event::Ready(format) = input.wait(Duration::from_secs(10))? else { return Err("the input didn't open".into()) };
-    input.hear(1);
+    input.hear([1, 1]);
     let monitor = input.monitor(&format, gain.parse()?, Some(output))?;
     if let Some(file) = rest.iter().find(|r| r.ends_with(".wav")) {
         input.start(vec![Part { path: file.into(), channels: vec![0] }], None);

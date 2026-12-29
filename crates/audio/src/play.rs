@@ -22,7 +22,7 @@ struct Shared {
 }
 
 /// Both sides, or their middle on a device with one channel.
-fn put(sound: Frame, out: &mut [f32]) {
+pub(crate) fn put(sound: Frame, out: &mut [f32]) {
     match out {
         [one] => *one = (sound[0] + sound[1]) / 2.0,
         _ => out.iter_mut().zip(sound).for_each(|(o, s)| *o = s),

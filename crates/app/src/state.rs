@@ -37,11 +37,34 @@ impl Room {
     }
 }
 
+/// What is recorded together: a name, and one input or the two of a stereo track.
+pub fn tracks(mics: &[Mic]) -> Vec<(String, Vec<usize>)> {
+    let (mut all, mut i) = (Vec::new(), 0);
+    while let Some(mic) = mics.get(i) {
+        let count = mic.inputs(i, mics.len());
+        if mic.on {
+            all.push((mic.name.clone(), (i..i + count).collect()));
+        }
+        i += count;
+    }
+    all
+}
+
 /// One microphone: an input of the device.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Mic {
     pub on: bool,
     pub name: String,
+    /// It is the left side, and the next input the right one.
+    #[serde(default)]
+    pub stereo: bool,
+}
+
+impl Mic {
+    /// How many inputs it takes, as number `i` of `count`.
+    pub fn inputs(&self, i: usize, count: usize) -> usize {
+        if self.stereo && i + 1 < count { 2 } else { 1 }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -574,7 +597,7 @@ impl State {
         if self.finishing.is_some() || self.sending.is_some() {
             return Some("Wait until the episode is finished");
         }
-        let none = !self.mics().iter().any(|m| m.on);
+        let none = tracks(self.mics()).is_empty();
         match self.recorder {
             Recorder::Ready(_) if none => Some("Switch on a microphone"),
             Recorder::Ready(_) | Recorder::Recording(_) => None,
@@ -601,14 +624,12 @@ impl State {
         self.player = None;
         self.shots.clear();
         self.flush();
-        let picked: Vec<(usize, String)> =
-            self.mics().iter().enumerate().filter(|(_, m)| m.on).map(|(i, m)| (i, m.name.clone())).collect();
-        let names: Vec<String> = picked.iter().map(|(_, n)| n.clone()).collect();
+        let (names, picked): (Vec<String>, Vec<Vec<usize>>) = tracks(self.mics()).into_iter().unzip();
         let Some(episode) = self.episode.and_then(|i| self.episodes.get_mut(i)) else { return };
         let begun = episode.begin_take(format.rate, &names).cloned();
         let Some(take) = self.attempt(begun) else { return };
         let Some(paths) = self.episode().map(|e| e.paths(&take)) else { return };
-        let parts = paths.into_iter().zip(&picked).map(|(path, (c, _))| Part { path, channels: vec![*c] }).collect();
+        let parts = paths.into_iter().zip(picked).map(|(path, channels)| Part { path, channels }).collect();
         if let Some(input) = &self.input {
             input.start(parts, self.record_for.map(|s| (s * f64::from(format.rate)) as u64));
             self.recorder = Recorder::Recording(format);
@@ -668,7 +689,7 @@ impl State {
                     for i in mics.len()..count {
                         // Of an interface with many inputs, the first two are most likely in use.
                         let name = if i == 0 { "Host".to_owned() } else { format!("Guest {i}") };
-                        mics.push(Mic { on: i < 2, name });
+                        mics.push(Mic { on: i < 2, name, stereo: false });
                     }
                     mics.truncate(count);
                 }
@@ -720,7 +741,13 @@ impl State {
         if self.monitor.as_ref().is_some_and(Monitor::lost) {
             self.monitor = None;
         }
-        let picked = self.mics().iter().take(64).enumerate().filter(|(_, m)| m.on).fold(0u64, |all, (i, _)| all | 1 << i);
+        let mut picked = [0u64; 2];
+        for (_, inputs) in tracks(self.mics()) {
+            // The first one is on the left, the last one on the right: of one input, both.
+            for (all, input) in picked.iter_mut().zip([inputs.first(), inputs.last()]) {
+                *all |= input.and_then(|i| 1u64.checked_shl(*i as u32)).unwrap_or(0);
+            }
+        }
         let gain = self.settings.hear_gain;
         let Some(input) = &self.input else { return };
         input.hear(picked);
