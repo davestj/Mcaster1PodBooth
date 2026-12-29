@@ -207,6 +207,9 @@ pub struct State {
     shots: Vec<Pressed>,
 
     making: Option<Made>,
+    /// The video on its way, and the finished one.
+    pub shooting: Option<(Job<Result<Finished>>, Made)>,
+    pub movie: Option<Finished>,
     pub finished: Option<Finished>,
     pub server: Server,
     pub secret: Secret,
@@ -292,6 +295,8 @@ impl State {
             importing: None,
             shots: Vec::new(),
             making: None,
+            shooting: None,
+            movie: None,
             finished: None,
             server: Server::default(),
             secret: Secret::default(),
@@ -347,7 +352,7 @@ impl State {
 
     /// Nothing may move to another episode while something belongs to this one.
     pub fn busy(&self) -> bool {
-        self.recording() || self.finishing.is_some() || self.sending.is_some() || self.new_cover
+        self.recording() || self.finishing.is_some() || self.shooting.is_some() || self.sending.is_some() || self.new_cover
     }
 
     pub fn choose_cover(&mut self, from: PathBuf) {
@@ -416,7 +421,7 @@ impl State {
         }
         self.flush();
         self.episode = Some(i);
-        (self.finished, self.public) = (None, None);
+        (self.finished, self.movie, self.public) = (None, None, None);
         self.show_take(self.episodes[i].info.takes.last().map(|t| t.number));
     }
 
@@ -616,7 +621,7 @@ impl State {
         if self.episode.is_none() {
             return Some("Make an episode in Plan first");
         }
-        if self.finishing.is_some() || self.sending.is_some() {
+        if self.finishing.is_some() || self.shooting.is_some() || self.sending.is_some() {
             return Some("Wait until the episode is finished");
         }
         let none = tracks(self.mics()).is_empty();
@@ -1209,6 +1214,21 @@ impl State {
         !self.has_export() && self.episode().is_some_and(|e| e.export().is_file())
     }
 
+    /// There is a video of what the editor shows.
+    pub fn has_movie(&self) -> bool {
+        let (Some(show), Some(episode), Some(take)) = (self.show(), self.episode(), self.current()) else { return false };
+        self.shooting.is_none() && episode.is_filmed_from(&show.info, take)
+    }
+
+    pub fn make_movie(&mut self) {
+        let (Some(show), Some(episode), Some(take)) = (self.show(), self.episode(), self.current()) else { return };
+        if !self.busy() && !take.films.is_empty() {
+            let made = Made { take: take.number, seconds: 0.0, recipe: episode.movie_recipe(&show.info, take) };
+            let job = work::film(show.clone(), episode.clone(), take.clone());
+            (self.shooting, self.movie) = (Some((job, made)), None);
+        }
+    }
+
     pub fn make_mp3(&mut self) {
         let (Some(show), Some(episode), Some(take)) = (self.show(), self.episode(), self.current()) else { return };
         if !self.busy() {
@@ -1306,6 +1326,17 @@ impl State {
             self.outlining = None;
             self.outlines = done.unwrap_or_default();
         }
+        if let Some(done) = self.shooting.as_ref().and_then(|(job, _)| job.poll()) {
+            let made = self.shooting.take().map(|(_, made)| made);
+            if let Some(movie) = self.attempt(done.map_err(anyhow::Error::msg).and_then(|r| r)) {
+                if let Some(episode) = self.episode.and_then(|i| self.episodes.get_mut(i)) {
+                    episode.info.movie = made.map(|m| Made { seconds: movie.seconds, ..m });
+                    let result = episode.save();
+                    self.attempt(result);
+                }
+                self.movie = Some(movie);
+            }
+        }
         if let Some(done) = self.finishing.as_ref().and_then(Job::poll) {
             self.finishing = None;
             let done = done.map_err(anyhow::Error::msg).and_then(|r| r);
@@ -1348,6 +1379,7 @@ impl State {
         self.input.is_some()
             || self.player.is_some()
             || self.finishing.is_some()
+            || self.shooting.is_some()
             || self.sending.is_some()
             || self.outlining.is_some()
             || self.screens.iter().any(|s| s.waits(self.at))

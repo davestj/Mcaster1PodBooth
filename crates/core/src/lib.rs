@@ -15,7 +15,7 @@ use jiff::ZonedDateTime;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-pub use angles::Angle;
+pub use angles::{Angle, Scene};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -100,6 +100,9 @@ pub struct EpisodeInfo {
     /// What the MP3 was made from.
     #[serde(default)]
     pub made: Option<Made>,
+    /// What the video was made from.
+    #[serde(default)]
+    pub movie: Option<Made>,
     /// Set only after the server confirmed the upload.
     #[serde(default)]
     pub published: Option<Published>,
@@ -360,6 +363,7 @@ impl Show {
             takes: Vec::new(),
             bare: false,
             made: None,
+            movie: None,
             published: None,
         };
         let episode = Episode { folder, info };
@@ -412,6 +416,16 @@ impl Episode {
         self.info.made.as_ref().is_some_and(same) && self.export().is_file()
     }
 
+    /// The same for the video.
+    pub fn is_filmed_from(&self, show: &ShowInfo, take: &Take) -> bool {
+        let same = |m: &Made| m.take == take.number && m.recipe == self.movie_recipe(show, take);
+        self.info.movie.as_ref().is_some_and(same) && self.movie().is_file()
+    }
+
+    pub fn movie_recipe(&self, show: &ShowInfo, take: &Take) -> String {
+        hash(&format!("{:?}", ("1080p30", self.recipe(show, take), &take.films, take.angles())))
+    }
+
     /// Changes with anything that is heard or shown in the MP3.
     pub fn recipe(&self, show: &ShowInfo, take: &Take) -> String {
         let info = &self.info;
@@ -426,15 +440,23 @@ impl Episode {
         // The first word stands for how files are made: another one makes every older file outdated.
         let all =
             format!("{:?}", ("stereo", sound, &info.title, info.number, &info.notes, &show.title, &show.author, &show.cover));
-        // FNV-1a: the same in every version of Rust.
-        let hash = all.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
-        format!("{hash:016x}")
+        hash(&all)
     }
 
     /// The finished file, whether it exists yet or not.
+    pub fn movie(&self) -> PathBuf {
+        self.export().with_extension("mp4")
+    }
+
     pub fn export(&self) -> PathBuf {
         self.folder.join(format!("{:03}-{}.mp3", self.info.number, slug(&self.info.title)))
     }
+}
+
+/// FNV-1a: the same in every version of Rust.
+fn hash(text: &str) -> String {
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    format!("{hash:016x}")
 }
 
 /// A name that is safe in every file system and in web addresses.

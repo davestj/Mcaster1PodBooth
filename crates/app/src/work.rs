@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use anyhow::Context;
+use podbooth_camera::{HEIGHT, Movie, Shot, WIDTH};
 use podbooth_codecs::{Chapter, Finished, Sound, Tags, after_cuts};
 use podbooth_core::{Clip, Episode, Published, SOUNDS, Show, Take};
 use podbooth_publish::{FEED, Failure, Secret, Server, Trust, Upload, check_public, feed, upload};
@@ -76,6 +77,32 @@ pub fn finish(show: Show, episode: Episode, take: Take) -> Job<anyhow::Result<Fi
             chapters: chapters(&take, &sound),
         };
         podbooth_codecs::finish(&sound, &tags, &episode.export(), progress)
+    })
+}
+
+/// Makes the video, with the same sound as the MP3.
+pub fn film(show: Show, episode: Episode, take: Take) -> Job<anyhow::Result<Finished>> {
+    Job::start(move |progress| {
+        let sound = Sound::new(&show, &episode, &take);
+        // The system looks at the end of the name to tell what it is.
+        let (out, master) = (episode.movie(), episode.movie().with_extension("new.wav"));
+        let (mastered, rate) = podbooth_codecs::master(&sound, &master, |p| progress(p * 0.4))?;
+        let place = |s: f64| sound.lead() + after_cuts(&sound.pieces, s);
+        let shots = take.scenes().into_iter().map(|s| {
+            let film = &take.films[s.film];
+            let from = place(s.from);
+            Shot { from, to: from + s.to - s.from, file: episode.folder.join(&film.file), at: s.from - film.at }
+        });
+        let cover = &show.info.cover;
+        let cover = if cover.is_empty() { None } else { Some(crate::cover::screen(&show.folder, cover, WIDTH, HEIGHT)?) };
+        let movie = Movie { sound: master.clone(), rate, seconds: mastered.seconds, shots: shots.collect(), cover };
+        let new = out.with_extension("mp4.new");
+        let made = podbooth_camera::make(&movie, &new, &mut |p| progress(0.4 + p * 0.6));
+        let _ = std::fs::remove_file(&master);
+        made.map_err(anyhow::Error::msg)?;
+        std::fs::rename(&new, &out).with_context(|| format!("saving {}", out.display()))?;
+        let bytes = std::fs::metadata(&out)?.len();
+        Ok(Finished { path: out, bytes, ..mastered })
     })
 }
 

@@ -507,6 +507,8 @@ fn cameras_are_switched_in_edit() {
     s.room = Room::Edit;
     harness.run_steps(6);
     let seen = |h: &mut Harness<'static, Option<View>>, at| state(h).current().unwrap().seen(at).unwrap().to_owned();
+    // An error that appears during a click must not swallow it.
+    state(&mut harness).screens.clear();
     state(&mut harness).go_to(2.0);
     click(&mut harness, "Show Guest 1");
     assert_eq!([1.0, 3.0].map(|t| seen(&mut harness, t)), ["a", "b"]);
@@ -531,4 +533,74 @@ fn cameras_are_switched_in_edit() {
     harness.run_steps(2);
     assert!(state(&mut harness).screens.is_empty(), "files are closed again");
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Beeps in the sound and flashes in the pictures, at every full second. ffmpeg is not part of the app, so without it
+/// this test says nothing.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_video_is_in_step_with_its_sound() {
+    use std::process::Command;
+    if Command::new("ffmpeg").arg("-version").output().is_err() {
+        return;
+    }
+    let folder = folder("movie");
+    let mut state = State::new(folder.clone());
+    state.new_show = Some(podbooth_core::ShowInfo { title: "S".into(), ..Default::default() });
+    state.create_show();
+    state.new_episode = Some("E".into());
+    state.create_episode();
+    const RATE: i32 = 48_000;
+    let episode = &mut state.episodes[0];
+    let take = episode.begin_take(RATE as u32, &["Host".into()]).unwrap().clone();
+    let mut writer = TakeWriter::create(&episode.paths(&take)[0], 1, RATE as u32).unwrap();
+    let beep = |i: i32| if i % RATE < RATE / 10 && i >= RATE { ((f64::from(i) * 0.13).sin() * 2_000_000.0) as i32 } else { 0 };
+    writer.write(&(0..RATE * 12).map(beep).collect::<Vec<_>>()).unwrap();
+    writer.finish().unwrap();
+    // The first camera was early and is black, the second was late and is gray.
+    for (name, at, color) in [("Host", -0.1, "black"), ("Guest", 0.2, "0x606060")] {
+        let path = episode.begin_film(name, name).unwrap();
+        let flash = format!("drawbox=color=white:t=fill:enable='lt(mod(t+10.001+{at},1),0.1)'");
+        let source = format!("color={color}:s=640x360:r=30:d=12.5,{flash}");
+        let args = ["-v", "error", "-f", "lavfi", "-i", &source, "-c:v", "h264_videotoolbox", "-b:v", "3M"];
+        assert!(Command::new("ffmpeg").args(args).arg(&path).status().unwrap().success());
+        let film = episode.info.takes[0].films.last_mut().unwrap();
+        (film.at, film.seconds) = (at, 12.4);
+    }
+    let take = episode.info.takes.last_mut().unwrap();
+    (take.frames, take.complete) = (RATE as u64 * 12, true);
+    take.look_at(5.5, "Guest");
+    assert!(take.cut((7.3, 9.1)));
+    state.show_take(Some(1));
+    state.make_movie();
+    let begun = std::time::Instant::now();
+    while state.shooting.is_some() && begun.elapsed().as_secs() < 60 {
+        state.update(0.01);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(state.has_movie(), "{:?}", state.news.map(|n| n.text));
+    let path = state.episodes[0].movie();
+    let raw = |args: &[&str]| Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&path).args(args).output().unwrap().stdout;
+    let sound = raw(&["-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"]);
+    let sound: Vec<i16> = sound.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
+    let light = raw(&["-an", "-vf", "scale=1:1,format=gray", "-f", "rawvideo", "-"]);
+    assert_eq!((sound.len() as f64 / 48_000.0 * 10.0).round(), 102.0);
+    assert_eq!(light.len(), 306, "10.2 s with 30 pictures each");
+    let mut beeps = Vec::new();
+    for (i, s) in sound.iter().enumerate() {
+        if s.abs() > 1500 && beeps.last().is_none_or(|b| i as f64 / 48_000.0 - b > 0.3) {
+            beeps.push(i as f64 / 48_000.0);
+        }
+    }
+    let flash = |i: &usize| light[*i] > 180 && light[i - 1] <= 180;
+    let flashes: Vec<f64> = (1..light.len()).filter(flash).map(|i| i as f64 / 30.0).collect();
+    println!("beeps {beeps:.3?}\nflashes {flashes:.3?}");
+    // Seconds 8 and 9 were cut out.
+    assert_eq!((beeps.len(), flashes.len()), (9, 9));
+    for (beep, flash) in beeps.iter().zip(&flashes) {
+        assert!((flash - beep).abs() < 0.04, "beep at {beep:.3}, flash at {flash:.3}");
+    }
+    // Which camera is seen, between flashes.
+    assert!(light[75] < 40 && (80..140).contains(&light[200]), "{} {}", light[75], light[200]);
+    let _ = std::fs::remove_dir_all(folder);
 }

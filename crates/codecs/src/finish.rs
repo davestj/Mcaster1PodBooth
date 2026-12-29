@@ -10,7 +10,7 @@ use anyhow::{Context, Result, anyhow, ensure};
 use ebur128::{EbuR128, Mode};
 use rusty_mp3::{Mp3Encoder, Mp3EncoderConfig};
 
-use crate::{Frame, Mix, Sound, Tags};
+use crate::{Frame, Mix, Sound, Tags, TakeWriter};
 
 /// LUFS, in stereo.
 pub const LOUDNESS: f64 = -16.0;
@@ -32,25 +32,55 @@ pub struct Finished {
     pub peak: f64,
 }
 
-/// Makes the MP3. `progress` goes from 0 to 1 and stops the work by returning false. The file
-/// appears under its name only when it is complete.
-pub fn finish(sound: &Sound, tags: &Tags, out: &Path, mut progress: impl FnMut(f32) -> bool) -> Result<Finished> {
-    let raw = measure(sound, 1.0, &mut |p| progress(p * 0.25))?;
+/// What makes the take as loud as it should be, and how loud and high it becomes.
+fn level(sound: &Sound, progress: &mut dyn FnMut(f32) -> bool) -> Result<(f32, f64, f64)> {
+    let raw = measure(sound, 1.0, &mut |p| progress(p / 3.0))?;
     ensure!(raw.0.is_finite() && raw.0 > -65.0, "there is nothing to hear in this take");
     let mut gain = 10f64.powf((LOUDNESS - raw.0) / 20.0);
     // The limiter takes some loudness away, so look at the result once and make up for it.
-    let first = measure(sound, gain as f32, &mut |p| progress(0.25 + p * 0.25))?;
+    let first = measure(sound, gain as f32, &mut |p| progress((1.0 + p) / 3.0))?;
     gain *= 10f64.powf((LOUDNESS - first.0).clamp(-3.0, 3.0) / 20.0);
-    let (loudness, peak) = measure(sound, gain as f32, &mut |p| progress(0.5 + p * 0.25))?;
+    let (loudness, peak) = measure(sound, gain as f32, &mut |p| progress((2.0 + p) / 3.0))?;
+    Ok((gain as f32, loudness, peak))
+}
 
+/// Makes the MP3. `progress` goes from 0 to 1 and stops the work by returning false. The file
+/// appears under its name only when it is complete.
+pub fn finish(sound: &Sound, tags: &Tags, out: &Path, mut progress: impl FnMut(f32) -> bool) -> Result<Finished> {
+    let (gain, loudness, peak) = level(sound, &mut |p| progress(p * 0.75))?;
     let new = out.with_extension("mp3.new");
-    let result =
-        encode(sound, &tags.bytes(), gain as f32, &new, &mut |p| progress(0.75 + p * 0.25)).and_then(|(seconds, bytes)| {
-            std::fs::rename(&new, out).with_context(|| format!("saving {}", out.display()))?;
-            Ok(Finished { path: out.to_owned(), seconds, bytes, loudness, peak })
-        });
+    let result = encode(sound, &tags.bytes(), gain, &new, &mut |p| progress(0.75 + p * 0.25)).and_then(|(seconds, bytes)| {
+        std::fs::rename(&new, out).with_context(|| format!("saving {}", out.display()))?;
+        Ok(Finished { path: out.to_owned(), seconds, bytes, loudness, peak })
+    });
     if result.is_err() {
         let _ = std::fs::remove_file(&new);
+    }
+    result
+}
+
+/// The same sound as in the MP3, as a WAV file for a video, and its sample rate. A file of that name is replaced.
+pub fn master(sound: &Sound, out: &Path, mut progress: impl FnMut(f32) -> bool) -> Result<(Finished, u32)> {
+    let (gain, loudness, peak) = level(sound, &mut |p| progress(p * 0.85))?;
+    let mut write = || -> Result<(Finished, u32)> {
+        let mut chain = Chain::open(sound, gain)?;
+        let rate = chain.rate;
+        if out.exists() {
+            std::fs::remove_file(out)?;
+        }
+        let mut writer = TakeWriter::create(out, 2, rate).with_context(|| format!("creating {}", out.display()))?;
+        while let Some(sound) = chain.next()? {
+            let whole = |s: &f32| (s * 8_388_607.0).round().clamp(-8_388_608.0, 8_388_607.0) as i32;
+            writer.write(&sound.as_flattened().iter().map(whole).collect::<Vec<_>>())?;
+            ensure!(progress(0.85 + chain.part() * 0.15), "canceled");
+        }
+        let seconds = writer.finish()? as f64 / f64::from(rate);
+        let bytes = std::fs::metadata(out)?.len();
+        Ok((Finished { path: out.to_owned(), seconds, bytes, loudness, peak }, rate))
+    };
+    let result = write();
+    if result.is_err() {
+        let _ = std::fs::remove_file(out);
     }
     result
 }
@@ -265,7 +295,7 @@ impl Limiter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Chapter, TakeWriter};
+    use crate::Chapter;
 
     fn folder(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("podbooth-codecs-{}-{name}", std::process::id()));

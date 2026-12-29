@@ -4,7 +4,10 @@ Evaluation of 2026-12-29, approved by Dave the same day.
 
 **Built so far, macOS only:** the teleprompter for several people, and recording with several cameras at once, each into a file of its
 own (`crates/camera`, `crates/app/src/cameras.rs`). A film knows its place in the take (`Film::at`), because pictures and sound are timed
-by the same clock of the computer. Still to come: seeing the films in Edit, cutting them, and the finished MP4.
+by the same clock of the computer. Edit shows
+the films, viewers see the camera that was chosen or that follows who talks (`crates/core/src/angles.rs`), and Publish makes the MP4
+(`macos_movie.rs`). A test measures beeps against flashes in the finished file. Not tested: an hour, real people, a real clap.
+Still to come from V1 and V2: importing video files, side by side, names and logo in the picture, uploading the MP4.
 
 ## Before we began
 

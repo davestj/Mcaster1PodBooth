@@ -699,7 +699,7 @@ fn cameras(ui: &mut Ui, state: &mut State) {
                             .on_hover_text("Who this camera shows. Use the same name as for the microphone.");
                     });
                     if let Some(eye) = eye {
-                        parts::camera(ui, eye);
+                        ui.push_id("picture", |ui| parts::camera(ui, eye));
                     }
                     ui.add(eframe::egui::Label::new(RichText::new(&device.name).size(theme::SMALL).color(DIM)).truncate());
                 });
@@ -742,7 +742,9 @@ fn films(ui: &mut Ui, state: &mut State, take: &Take) {
     let seen = take.seen(at).map(str::to_owned);
     ui.with_layout(Layout::left_to_right(Align::Min).with_main_wrap(true), |ui| {
         for screen in &mut state.screens {
-            if parts::screen(ui, screen, at, seen.as_ref() == Some(&screen.camera)) {
+            // What one shows must not change who the next one is, or a click is lost.
+            let on = seen.as_ref() == Some(&screen.camera);
+            if ui.push_id(screen.camera.clone(), |ui| parts::screen(ui, screen, at, on)).inner {
                 chosen = Some(screen.camera.clone());
             }
         }
@@ -1056,6 +1058,37 @@ pub fn publish(ui: &mut Ui, state: &mut State, size: Size, area: Rect) {
     within(ui, "server", b, |ui| ScrollArea::vertical().show(ui, |ui| server(ui, state)));
 }
 
+/// The video of a take with cameras.
+fn video(ui: &mut Ui, state: &mut State, take: &Take) {
+    if take.films.is_empty() || !podbooth_camera::WORKS {
+        return;
+    }
+    ui.separator();
+    heading(ui, "The video");
+    dim(ui, "MP4 in 1080p with the same sound, your cuts and your choice of cameras. For YouTube, Spotify or your own site.");
+    let path = state.episode().map(|e| e.movie()).filter(|p| p.is_file());
+    let ready = state.has_movie();
+    if ready {
+        ui.label(RichText::new("The video is ready").font(theme::heavy(theme::BODY)).color(GREEN));
+        if let Some(done) = &state.movie {
+            dim(ui, format!("{}  ·  {}", parts::time(done.seconds), parts::size(done.bytes)));
+        }
+    } else if path.is_some() {
+        ui.label(RichText::new("The video is older than your last change. Make it again.").color(GOLD));
+    }
+    ui.horizontal_wrapped(|ui| {
+        let name = if ready { "Make the video again" } else { "Make the video" };
+        if ui.add_enabled(!state.busy(), Button::new(name)).clicked() {
+            state.make_movie();
+        }
+        if let Some(path) = path.filter(|_| ready)
+            && ui.button("Show in Finder").clicked()
+        {
+            let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
+        }
+    });
+}
+
 fn sound(ui: &mut Ui, state: &mut State) {
     glass(ui, |ui| {
         heading(ui, "1. The sound");
@@ -1081,6 +1114,13 @@ fn sound(ui: &mut Ui, state: &mut State) {
             }
             return;
         }
+        if let Some((job, _)) = &state.shooting {
+            parts::progress(ui, job.part(), "Making the video");
+            if ui.button("Cancel").clicked() {
+                job.cancel();
+            }
+            return;
+        }
         if state.outdated() {
             ui.label(RichText::new("The MP3 is older than your last change. Make it again.").color(GOLD));
         } else if let Some(done) = &state.finished {
@@ -1099,6 +1139,7 @@ fn sound(ui: &mut Ui, state: &mut State) {
         if clicked {
             state.make_mp3();
         }
+        video(ui, state, &take);
     });
 }
 

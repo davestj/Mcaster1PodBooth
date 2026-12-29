@@ -12,6 +12,15 @@ pub struct Angle {
     pub camera: String,
 }
 
+/// A part of the take, and the film that is seen in it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scene {
+    pub from: f64,
+    pub to: f64,
+    /// Which of [`Take::films`].
+    pub film: usize,
+}
+
 /// Seconds that a camera stays at least, when we choose.
 const SHORTEST: f64 = 2.5;
 /// Seconds that are looked at together to tell who talks.
@@ -55,6 +64,41 @@ impl Take {
     /// Only one camera again.
     pub fn forget_angles(&mut self) {
         self.angles.clear();
+    }
+
+    /// From where to where a film goes, in seconds of the take. After a crash its length isn't known, but it ends before
+    /// the next one of that camera.
+    fn reach(&self, film: usize) -> (f64, f64) {
+        let f = &self.films[film];
+        let next = self.films[film + 1..].iter().find(|n| n.camera == f.camera).map_or(f64::INFINITY, |n| n.at);
+        (f.at, if f.seconds > 0.0 { (f.at + f.seconds).min(next) } else { next })
+    }
+
+    /// What viewers see, without what was cut. While the chosen camera was off, another one is seen, and nothing if
+    /// there is none.
+    pub fn scenes(&self) -> Vec<Scene> {
+        let reach: Vec<_> = (0..self.films.len()).map(|i| self.reach(i)).collect();
+        let mut scenes: Vec<Scene> = Vec::new();
+        for (from, to) in self.pieces() {
+            let mut edges = vec![from, to];
+            let inner = self.angles.iter().map(|a| a.at).chain(reach.iter().flat_map(|(a, b)| [*a, *b]));
+            edges.extend(inner.filter(|e| *e > from && *e < to));
+            edges.sort_by(f64::total_cmp);
+            for edge in edges.windows(2) {
+                let (a, b) = (edge[0], edge[1]);
+                let middle = (a + b) / 2.0;
+                let there = |i: &usize| (reach[*i].0..reach[*i].1).contains(&middle);
+                let seen = self.seen(middle);
+                let mut films = (0..self.films.len()).filter(there);
+                let chosen = films.clone().find(|i| seen == Some(self.films[*i].camera.as_str()));
+                let Some(film) = chosen.or_else(|| films.next()) else { continue };
+                match scenes.last_mut().filter(|s| s.film == film && s.to == a) {
+                    Some(last) => last.to = b,
+                    None => scenes.push(Scene { from: a, to: b, film }),
+                }
+            }
+        }
+        scenes
     }
 
     fn tidy_angles(&mut self) {
@@ -147,6 +191,19 @@ mod tests {
         assert_eq!(list(&take), []);
         take.look_at(0.1, "b");
         assert_eq!(list(&take), [(0.0, "b")]);
+    }
+
+    #[test]
+    fn scenes_leave_out_cuts_and_cameras_that_were_off() {
+        let mut take = Take { rate: 100, frames: 3000, ..take() };
+        // The guest's camera was off from 12 to 14 s, and its second file ended in a crash.
+        let places = [(-0.1, 30.2), (0.0, 12.0), (14.0, 0.0)];
+        take.films.iter_mut().zip(places).for_each(|(f, (at, seconds))| (f.at, f.seconds) = (at, seconds));
+        take.look_at(10.0, "b");
+        take.look_at(20.0, "a");
+        assert!(take.cut((5.0, 8.0)));
+        let scenes: Vec<_> = take.scenes().iter().map(|s| (s.from, s.to, s.film)).collect();
+        assert_eq!(scenes, [(0.0, 5.0, 0), (8.0, 10.0, 0), (10.0, 12.0, 1), (12.0, 14.0, 0), (14.0, 20.0, 2), (20.0, 30.0, 0)]);
     }
 
     #[test]

@@ -7,6 +7,8 @@
   on and the camera is tried again.
 - Edit shows what each camera saw, together with the sound. Click a picture to show that camera from there on, or let PodBooth
   follow who talks.
+- Publish makes a video of the episode: MP4 in 1080p with the sound of the MP3, all cuts and the chosen cameras, and the cover of the
+  show during intro and outro music.
 - Smaller text, buttons, fields and icons, so more fits on the screen. Settings still makes everything larger, up to 200 percent.
 - Teleprompters for up to eight people, each with a name, a screen, a letter size and mirroring of their own, all rolling together.
   A paragraph that begins with a name stands out on that person's screen, and anyone can have a script of their own.

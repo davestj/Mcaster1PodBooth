@@ -7,7 +7,7 @@ mod music;
 mod tags;
 mod wav;
 
-pub use finish::{Finished, LOUDNESS, PEAK, finish};
+pub use finish::{Finished, LOUDNESS, PEAK, finish, master};
 pub use music::{import, load};
 pub use tags::{Chapter, Tags};
 pub use wav::{TakeReader, TakeWriter};

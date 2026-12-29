@@ -70,6 +70,17 @@ pub fn embedded(folder: &Path, file: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// The cover in the middle of a screen, for the parts of a video without a camera.
+pub fn screen(folder: &Path, file: &str, width: usize, height: usize) -> Result<podbooth_camera::Picture> {
+    let side = height as u32 * 4 / 5;
+    let small = read(&folder.join(file))?.resize_exact(side, side, FilterType::Lanczos3).into_rgba8();
+    let [r, g, b, a] = crate::theme::WINDOW.to_array();
+    let mut screen = RgbaImage::from_pixel(width as u32, height as u32, Rgba([r, g, b, a]));
+    let (x, y) = ((width as u32 - side) / 2, (height as u32 - side) / 2);
+    image::imageops::overlay(&mut screen, &small, x.into(), y.into());
+    Ok(podbooth_camera::Picture { width, height, data: screen.into_raw(), number: 0 })
+}
+
 fn shrink(picture: &DynamicImage) -> RgbaImage {
     picture.resize_exact(SMALL, SMALL, FilterType::CatmullRom).into_rgba8()
 }

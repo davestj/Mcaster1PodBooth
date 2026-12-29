@@ -2,7 +2,7 @@
 //! Cameras. Each one runs by itself: it leaves a small picture for the window, and writes the full one to disk with the
 //! chip of the computer. A file is written in fragments of a second, so a crash costs no more than that.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -14,6 +14,20 @@ mod system;
 #[cfg(target_os = "macos")]
 #[path = "macos_file.rs"]
 mod file;
+
+#[cfg(target_os = "macos")]
+#[path = "macos_movie.rs"]
+mod movie;
+
+#[cfg(not(target_os = "macos"))]
+mod movie {
+    pub fn make(_: &crate::Movie, _: &std::path::Path, _: &mut dyn FnMut(f32) -> bool) -> Result<(), String> {
+        Err("video works only on macOS so far".into())
+    }
+}
+
+/// Writes an MP4. `progress` goes from 0 to 1 and stops the work by returning false.
+pub use movie::make;
 
 #[cfg(not(target_os = "macos"))]
 mod file {
@@ -118,13 +132,41 @@ pub struct Device {
 }
 
 /// Rows of red, green, blue and alpha, from the top.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Picture {
     pub width: usize,
     pub height: usize,
     pub data: Vec<u8>,
     /// Counts up, to tell a new one from one that is known.
     pub number: u64,
+}
+
+/// Of a finished video.
+pub const WIDTH: usize = 1920;
+pub const HEIGHT: usize = 1080;
+pub const FPS: i32 = 30;
+
+/// A part of a film at its place in the finished video, in seconds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shot {
+    pub from: f64,
+    pub to: f64,
+    pub file: PathBuf,
+    /// Second of the film that is seen at `from`.
+    pub at: f64,
+}
+
+/// What a finished video is made of.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Movie {
+    /// Finished sound in a file of its own, as long as the video.
+    pub sound: PathBuf,
+    pub rate: u32,
+    pub seconds: f64,
+    /// In order. Between them, the last picture stays.
+    pub shots: Vec<Shot>,
+    /// For the time before the first and after the last, in the size of the video.
+    pub cover: Option<Picture>,
 }
 
 /// A finished file.
@@ -233,9 +275,48 @@ fn small(luma: (&[u8], usize), chroma: (&[u8], usize), (width, height): (usize, 
     Some(Picture { width: w, height: h, data, number: 0 })
 }
 
+/// The way back from [`small`], in full size and the usual range. Sides have to be even.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn planes(picture: &Picture) -> Option<(Vec<u8>, Vec<u8>)> {
+    let (width, height) = (picture.width, picture.height);
+    if width % 2 + height % 2 > 0 || picture.data.len() != width * height * 4 {
+        return None;
+    }
+    let pixel = |x: usize, y: usize| {
+        let at = (y * width + x) * 4;
+        [0, 1, 2].map(|c| f32::from(picture.data[at + c]) / 255.0)
+    };
+    let bright = |[r, g, b]: [f32; 3]| 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let mut luma = Vec::with_capacity(width * height);
+    let mut chroma = Vec::with_capacity(width * height / 2);
+    for y in 0..height {
+        luma.extend((0..width).map(|x| (16.0 + 219.0 * bright(pixel(x, y))).round() as u8));
+    }
+    for y in (0..height).step_by(2) {
+        for x in (0..width).step_by(2) {
+            let four = [pixel(x, y), pixel(x + 1, y), pixel(x, y + 1), pixel(x + 1, y + 1)];
+            let mean = [0, 1, 2].map(|c| four.iter().map(|p| p[c]).sum::<f32>() / 4.0);
+            let l = bright(mean);
+            chroma.extend([(mean[2] - l) / 1.8556, (mean[0] - l) / 1.5748].map(|v| (128.0 + 224.0 * v).round() as u8));
+        }
+    }
+    Some((luma, chroma))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colors_go_there_and_back() {
+        for color in [[13, 35, 66], [255, 196, 46], [255, 255, 255], [0, 0, 0], [21, 101, 192]] {
+            let data = [color[0], color[1], color[2], 255].repeat(4);
+            let (luma, chroma) = planes(&Picture { width: 2, height: 2, data, number: 0 }).unwrap();
+            let back = small((&luma, 2), (&chroma, 2), (2, 2), false).unwrap();
+            assert!(back.data.iter().zip(color).all(|(a, b)| a.abs_diff(b) <= 2), "{color:?} {:?}", &back.data[..4]);
+        }
+        assert_eq!(planes(&Picture { width: 3, height: 2, data: vec![0; 24], number: 0 }), None);
+    }
 
     #[test]
     fn colors_come_out_right() {
