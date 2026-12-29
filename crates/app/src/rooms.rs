@@ -26,7 +26,7 @@ pub fn plan(ui: &mut Ui, state: &mut State, size: Size, area: Rect) {
         });
         return;
     }
-    let left = if size == Size::Wide { 420.0 } else { 330.0 };
+    let left = if size == Size::Wide { 360.0 } else { 284.0 };
     let (a, b) = area.split_left_right_at_x(area.left() + left);
     within(ui, "shows", a.with_max_x(a.right() - GAP), |ui| {
         ScrollArea::vertical().show(ui, |ui| {
@@ -40,15 +40,15 @@ pub fn plan(ui: &mut Ui, state: &mut State, size: Size, area: Rect) {
 
 /// A line in a list, with a second one below it.
 fn row(ui: &mut Ui, title: &str, about: &str, chosen: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), theme::ROW), Sense::click());
     response.widget_info(|| eframe::egui::WidgetInfo::selected(eframe::egui::Role::ListBoxOption, true, chosen, title));
     let paint = ui.painter().with_clip_rect(rect);
     let fill = if chosen { theme::CORP } else { theme::RAISED.gamma_multiply(0.7) };
     let line = if chosen || response.hovered() || response.has_focus() { GOLD } else { theme::EDGE };
     paint.rect(rect, 10, fill, Stroke::new(1.0, line), StrokeKind::Inside);
     let second = if chosen { eframe::egui::Color32::WHITE } else { DIM };
-    paint.text(rect.min + vec2(14.0, 9.0), Align2::LEFT_TOP, title, theme::heavy(theme::BODY), TEXT);
-    paint.text(rect.min + vec2(14.0, 31.0), Align2::LEFT_TOP, about, eframe::egui::FontId::proportional(theme::SMALL), second);
+    paint.text(rect.min + vec2(11.0, 7.0), Align2::LEFT_TOP, title, theme::heavy(theme::BODY), TEXT);
+    paint.text(rect.min + vec2(11.0, 25.0), Align2::LEFT_TOP, about, eframe::egui::FontId::proportional(theme::SMALL), second);
     response.clicked()
 }
 
@@ -89,7 +89,7 @@ fn shows(ui: &mut Ui, state: &mut State) {
         ui.add_space(4.0);
         let mut choose = false;
         ui.horizontal(|ui| {
-            parts::cover(ui, state.cover.as_ref(), state.new_cover, 96.0);
+            parts::cover(ui, state.cover.as_ref(), state.new_cover, 80.0);
             ui.vertical(|ui| {
                 let words = if show.info.cover.is_empty() { "Choose a cover" } else { "Change the cover" };
                 choose = ui.add_enabled(!state.new_cover, Button::new(words)).clicked();
@@ -144,8 +144,8 @@ fn library(ui: &mut Ui, state: &mut State) {
                         press = Some(i);
                     }
                     let edit = eframe::egui::TextEdit::singleline(&mut clip.name)
-                        .desired_width(ui.available_width() - 72.0)
-                        .margin(vec2(8.0, 7.0))
+                        .desired_width(ui.available_width() - 58.0)
+                        .margin(vec2(7.0, 5.0))
                         .char_limit(60);
                     let label = dim(ui, parts::time(clip.seconds)).on_hover_text("Length");
                     changed |= ui.add(edit).labelled_by(label.id).changed();
@@ -153,7 +153,7 @@ fn library(ui: &mut Ui, state: &mut State) {
                 ui.horizontal(|ui| {
                     let mine = [&music.intro, &music.outro, &music.background].iter().position(|f| **f == clip.file);
                     let mut role = mine.map_or(0, |r| r + 1);
-                    let combo = ComboBox::from_id_salt("role").width(118.0).selected_text(ROLES[role]).show_ui(ui, |ui| {
+                    let combo = ComboBox::from_id_salt("role").width(100.0).selected_text(ROLES[role]).show_ui(ui, |ui| {
                         for (r, name) in ROLES.iter().enumerate() {
                             ui.selectable_value(&mut role, r, *name);
                         }
@@ -225,7 +225,7 @@ fn teleprompter(ui: &mut Ui, state: &mut State) {
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut prompter.on, "Teleprompter").on_hover_text("Shows the script of the episode, which you write in Plan");
         let shown = if settings.screen.is_empty() { "In a window" } else { &settings.screen };
-        let combo = ComboBox::from_id_salt("screen").width(230.0).selected_text(shown.to_owned()).show_ui(ui, |ui| {
+        let combo = ComboBox::from_id_salt("screen").width(200.0).selected_text(shown.to_owned()).show_ui(ui, |ui| {
             ui.selectable_value(&mut settings.screen, String::new(), "In a window");
             for s in &prompter.screens {
                 let here = if s.here { "  ·  this one" } else { "" };
@@ -362,10 +362,10 @@ fn episodes(ui: &mut Ui, state: &mut State) {
 /// The booth and the microphones below or beside it.
 fn split(state: &State, size: Size, area: Rect) -> (Rect, Rect) {
     if size == Size::Wide {
-        return area.split_left_right_at_x(area.right() - 440.0);
+        return area.split_left_right_at_x(area.right() - 380.0);
     }
     // As high as what is in it was in the last picture, as long as the timer keeps its place.
-    let tall = state.desk.min(area.height() * 0.6).min((area.height() - 200.0).max(area.height() * 0.42));
+    let tall = state.desk.min(area.height() * 0.6).min((area.height() - 180.0).max(area.height() * 0.42));
     area.split_top_bottom_at_y(area.bottom() - tall)
 }
 
@@ -382,12 +382,12 @@ pub fn record(ui: &mut Ui, state: &mut State, size: Size, area: Rect) {
     let on_air = matches!(state.recorder, Recorder::Recording(_));
     let (stage, desk) = split(state, size, area);
     let from = if stage.width() > 700.0 { 0.5 } else { 0.38 };
-    let tall = stage.height().min(300.0);
+    let tall = stage.height().min(250.0);
     let box_ = Rect::from_min_max(
         pos2(stage.left() + stage.width() * from, stage.center().y - tall / 2.0),
-        pos2((stage.left() + stage.width() * from + 420.0).min(stage.right()), stage.center().y + tall / 2.0),
+        pos2((stage.left() + stage.width() * from + 360.0).min(stage.right()), stage.center().y + tall / 2.0),
     );
-    let low = tall < 250.0;
+    let low = tall < 210.0;
     within(ui, "timer", box_.shrink2(vec2(0.0, if low { 4.0 } else { 8.0 })), |ui| {
         glass(ui, |ui| {
             ui.vertical_centered(|ui| {
@@ -403,7 +403,7 @@ pub fn record(ui: &mut Ui, state: &mut State, size: Size, area: Rect) {
                 if on_air {
                     ui.painter().circle_filled(lamp.rect.left_center() - vec2(12.0, 0.0), 5.0, RED);
                 }
-                let clock = RichText::new(parts::time(state.seconds())).monospace().size(if low { 48.0 } else { 60.0 });
+                let clock = RichText::new(parts::time(state.seconds())).monospace().size(if low { 42.0 } else { 52.0 });
                 ui.label(clock.color(TEXT));
                 let obstacle = state.obstacle();
                 let (which, name) = if on_air { (Icon::Stop, "Stop (R)") } else { (Icon::Record, "Record (R)") };
@@ -454,7 +454,7 @@ fn microphones(ui: &mut Ui, state: &mut State, size: Size) {
         let shown = current.clone().unwrap_or_else(|| "Choose an input".to_owned());
         let mut choice = None;
         ui.add_enabled_ui(!recording, |ui| {
-            let combo = ComboBox::from_id_salt("input").width(230.0).selected_text(shown).show_ui(ui, |ui| {
+            let combo = ComboBox::from_id_salt("input").width(200.0).selected_text(shown).show_ui(ui, |ui| {
                 if ui.selectable_label(state.settings.input.is_none(), "The system's choice").clicked() {
                     choice = Some(None);
                 }
@@ -523,8 +523,8 @@ fn microphones(ui: &mut Ui, state: &mut State, size: Size) {
                         check.on_hover_text(name);
                     }
                     let edit = eframe::egui::TextEdit::singleline(&mut mic.name)
-                        .desired_width(96.0)
-                        .margin(vec2(8.0, 7.0))
+                        .desired_width(84.0)
+                        .margin(vec2(7.0, 5.0))
                         .char_limit(40);
                     ui.add_enabled(!recording, edit).on_hover_text("Who speaks here");
                     if *i + 1 < count {
@@ -541,17 +541,17 @@ fn microphones(ui: &mut Ui, state: &mut State, size: Size) {
                     let (word, color) = parts::verdict(level);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_sized(
-                            vec2(64.0, 20.0),
+                            vec2(54.0, 17.0),
                             eframe::egui::Label::new(RichText::new(word).size(theme::SMALL).color(color)),
                         );
                         if let [left, right] = levels {
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
-                                parts::meter(ui, left, 10.0);
-                                parts::meter(ui, right, 10.0);
+                                parts::meter(ui, left, 8.0);
+                                parts::meter(ui, right, 8.0);
                             });
                         } else {
-                            parts::meter(ui, level, 22.0);
+                            parts::meter(ui, level, 18.0);
                         }
                     });
                 });
@@ -594,12 +594,12 @@ pub fn edit(ui: &mut Ui, state: &mut State, area: Rect) {
                     }
                 });
                 cutting(ui, state, &take);
-                let (count, open) = (take.tracks.len() as f32, area.width() >= 900.0);
+                let (count, open) = (take.tracks.len() as f32, area.width() >= 780.0);
                 // Room for the lines below: each voice, the fades, and the markers.
-                let below = if open { 62.0 * (count + 1.0) + 24.0 } else { 0.0 }
-                    + if take.markers.is_empty() { 0.0 } else { 76.0 }
+                let below = if open { 50.0 * (count + 1.0) + 20.0 } else { 0.0 }
+                    + if take.markers.is_empty() { 0.0 } else { 62.0 }
                     + if take.cues.is_empty() { 0.0 } else { theme::BUTTON + 8.0 };
-                let height = ((area.height() - 250.0 - below) / count - 8.0).clamp(72.0, 200.0);
+                let height = ((area.height() - 256.0 - below) / count - 8.0).clamp(52.0, 200.0);
                 let strip = parts::Strip {
                     view: state.view,
                     at: state.at,
@@ -652,7 +652,7 @@ fn chapters(ui: &mut Ui, state: &mut State) {
     ui.horizontal_wrapped(|ui| {
         for (i, marker) in markers.iter_mut().enumerate() {
             // All of one marker stays on one line.
-            ui.allocate_ui(vec2(270.0, theme::BUTTON), |ui| {
+            ui.allocate_ui(vec2(232.0, theme::BUTTON), |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     if ui.button(parts::time(marker.at)).on_hover_text("Go there").clicked() {
@@ -661,8 +661,8 @@ fn chapters(ui: &mut Ui, state: &mut State) {
                     let hint = RichText::new("Name of the chapter").color(DIM.gamma_multiply(0.7));
                     let edit = eframe::egui::TextEdit::singleline(&mut marker.name)
                         .hint_text(hint)
-                        .desired_width(140.0)
-                        .margin(vec2(8.0, 7.0))
+                        .desired_width(120.0)
+                        .margin(vec2(7.0, 5.0))
                         .char_limit(100);
                     changed |= ui.add(edit).changed();
                     let button = ui.button("X").on_hover_text("Remove this marker");
@@ -692,7 +692,7 @@ fn cues(ui: &mut Ui, state: &mut State, take: &Take) {
     let free = !state.recording();
     ui.horizontal_wrapped(|ui| {
         for (i, cue) in take.cues.iter().enumerate() {
-            ui.allocate_ui(vec2(290.0, theme::BUTTON), |ui| {
+            ui.allocate_ui(vec2(248.0, theme::BUTTON), |ui| {
                 ui.push_id(("cue", i), |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
@@ -700,7 +700,7 @@ fn cues(ui: &mut Ui, state: &mut State, take: &Take) {
                             state.go_to(cue.at);
                         }
                         let name = eframe::egui::Label::new(RichText::new(&cue.clip.name).color(theme::BLUE));
-                        ui.add_sized(vec2(100.0, theme::BUTTON), name.truncate());
+                        ui.add_sized(vec2(86.0, theme::BUTTON), name.truncate());
                         let mut gain = cue.clip.gain;
                         ui.add_enabled_ui(free, |ui| {
                             if parts::volume(ui, &cue.clip.name, &mut gain) {
@@ -733,7 +733,7 @@ fn voices(ui: &mut Ui, state: &mut State, take: &Take) {
             ui.push_id(i, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     let name = eframe::egui::Label::new(RichText::new(&track.name).font(theme::heavy(theme::BODY)).color(TEXT));
-                    ui.add_sized(vec2(90.0, theme::BUTTON), name.truncate());
+                    ui.add_sized(vec2(78.0, theme::BUTTON), name.truncate());
                     parts::slider(ui, "Volume", &mut voice.gain, -12.0..=12.0, " dB");
                     parts::side(ui, &mut voice.side);
                     let mut percent = voice.noise * 100.0;

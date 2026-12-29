@@ -63,10 +63,11 @@ Four rooms, always in the same order, on one bar: **Plan, Record, Edit, Publish.
 
 ## Easy to see
 
-- Normal text 15 points, never below 13. The recording timer at least 48.
+- Normal text 13 points, never below 11, as in the Mac's own apps (Dave, 2026-12-29: two sizes smaller than before). The recording
+  timer at least 42.
 - Size from 80 to 200 percent. Dark theme first, light theme and high contrast from the first beta.
 - State is never shown by color alone: it also has a word or a shape.
-- Click areas at least 32 points, and 44 in the guest page.
+- Click areas at least 28 points, and 44 in the guest page.
 - Everything works with the keyboard and has a name for screen readers.
 
 ## Responsive
@@ -75,9 +76,9 @@ Sizes are the width of the window in points, after scaling.
 
 | Size | Width | Rooms | Record | Edit |
 |---|---|---|---|---|
-| Compact | 640 to 959 | Icons at the bottom | Timer, button and meters; soundboard as a drawer | One track large, others small; details as a sheet |
-| Regular | 960 to 1439 | Bar with names | Mixer below, soundboard at the side | All tracks, details at the side |
-| Wide | 1440 and more | Bar with names | Scene, mixer, soundboard, notes together | Tracks, transcript and details together |
+| Compact | 640 to 839 | Icons at the bottom | Timer, button and meters; soundboard as a drawer | One track large, others small; details as a sheet |
+| Regular | 840 to 1259 | Bar with names | Mixer below, soundboard at the side | All tracks, details at the side |
+| Wide | 1260 and more | Bar with names | Scene, mixer, soundboard, notes together | Tracks, transcript and details together |
 
 - Smallest window: 640 x 480. The Record button and the timer are always visible, at every size.
 - Panels move and fold. Nothing is cut off or shrunk, and nothing disappears without another way to reach it.

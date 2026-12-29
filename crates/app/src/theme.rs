@@ -42,13 +42,22 @@ pub const GLASS: Color32 = Color32::from_rgba_premultiplied(10, 27, 51, 226);
 pub const EDGE: Color32 = hex(0x24456f);
 
 // Sizes, in points.
-pub const SMALL: f32 = 13.0;
-pub const BODY: f32 = 15.0;
-pub const TITLE: f32 = 20.0;
-pub const GAP: f32 = 12.0;
-pub const PAD: i8 = 16;
-pub const ROUND: u8 = 14;
-pub const BUTTON: f32 = 36.0;
+pub const SMALL: f32 = 11.0;
+pub const BODY: f32 = 13.0;
+pub const TITLE: f32 = 16.0;
+pub const GAP: f32 = 10.0;
+pub const PAD: i8 = 12;
+pub const ROUND: u8 = 12;
+/// Height of buttons, fields and lists.
+pub const BUTTON: f32 = 28.0;
+/// The one gold button of a room.
+pub const MAIN: f32 = 34.0;
+/// A line with two rows of text in a list.
+pub const ROW: f32 = 46.0;
+pub const SLIDER: f32 = 112.0;
+/// The bar at the top, and the rooms at the bottom of a small window.
+pub const BAR: f32 = 42.0;
+pub const TABS: f32 = 48.0;
 
 /// The three layouts, by the width of the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,8 +70,8 @@ pub enum Size {
 impl Size {
     pub fn of(width: f32) -> Self {
         match width {
-            w if w < 960.0 => Self::Compact,
-            w if w < 1440.0 => Self::Regular,
+            w if w < 840.0 => Self::Compact,
+            w if w < 1260.0 => Self::Regular,
             _ => Self::Wide,
         }
     }
@@ -98,16 +107,16 @@ pub fn apply(ctx: &Context) {
         w.bg_fill = RAISED;
         w.fg_stroke = Stroke::new(1.0, Color32::WHITE);
         w.bg_stroke = Stroke::new(1.0, line);
-        w.corner_radius = CornerRadius::same(9);
+        w.corner_radius = CornerRadius::same(7);
         w.expansion = 0.0;
     }
     v.window_corner_radius = CornerRadius::same(ROUND);
     v.menu_corner_radius = CornerRadius::same(ROUND);
     ctx.all_styles_mut(|style| {
-        style.spacing.item_spacing = [GAP, 8.0].into();
-        style.spacing.button_padding = [14.0, 7.0].into();
+        style.spacing.item_spacing = [GAP, 6.0].into();
+        style.spacing.button_padding = [10.0, 4.0].into();
         style.spacing.interact_size.y = BUTTON;
-        style.spacing.window_margin = 20.into();
+        style.spacing.window_margin = 16.into();
         for (text, size) in [(TextStyle::Body, BODY), (TextStyle::Button, BODY), (TextStyle::Small, SMALL)] {
             style.text_styles.insert(text, FontId::proportional(size));
         }

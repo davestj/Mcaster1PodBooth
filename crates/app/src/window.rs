@@ -272,14 +272,14 @@ impl View {
     pub fn ui(&mut self, ui: &mut Ui) {
         let window = ui.max_rect();
         let size = Size::of(window.width());
-        let edge = if size == Size::Compact { 10.0 } else { 16.0 };
+        let edge = if size == Size::Compact { 8.0 } else { 12.0 };
         let inside = window.shrink(edge);
-        let bar = 52.0;
+        let bar = theme::BAR;
         let (top, mut area) = inside.split_top_bottom_at_y(inside.top() + bar);
         area.min.y += GAP;
         let mut bottom = Rect::NOTHING;
         if size == Size::Compact {
-            (area, bottom) = area.split_top_bottom_at_y(area.bottom() - 58.0);
+            (area, bottom) = area.split_top_bottom_at_y(area.bottom() - theme::TABS);
             area.max.y -= GAP;
         }
 
@@ -298,7 +298,7 @@ impl View {
         self.bar(ui, top, size);
         if size == Size::Compact {
             ui.painter().rect(bottom, theme::ROUND, GLASS, Stroke::new(1.0, EDGE), egui::StrokeKind::Inside);
-            let each = vec2((bottom.width() - 8.0) / 4.0, 50.0);
+            let each = vec2((bottom.width() - 8.0) / 4.0, theme::TABS - 8.0);
             within(ui, "tabs", bottom.shrink(4.0), |ui| self.tabs(ui, each, true));
         }
         match self.state.room {
@@ -325,13 +325,13 @@ impl View {
 
     fn bar(&mut self, ui: &mut Ui, place: Rect, size: Size) {
         ui.painter().rect(place, theme::ROUND, GLASS, Stroke::new(1.0, EDGE), egui::StrokeKind::Inside);
-        within(ui, "bar", place.shrink2(vec2(12.0, 6.0)), |ui| {
+        within(ui, "bar", place.shrink2(vec2(10.0, 5.0)), |ui| {
             ui.horizontal_centered(|ui| {
                 ui.add(icons::icon(ui.ctx(), Icon::App, icons::SMALL));
-                ui.label(RichText::new("Mcaster1PodBooth").font(theme::heavy(17.0)).color(TEXT));
+                ui.label(RichText::new("Mcaster1PodBooth").font(theme::heavy(theme::TITLE - 1.0)).color(TEXT));
                 if size != Size::Compact {
                     ui.add_space(GAP);
-                    self.tabs(ui, vec2(114.0, 40.0), false);
+                    self.tabs(ui, vec2(96.0, 32.0), false);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if parts::icon_button(ui, Icon::Settings, icons::SMALL, "Settings", true).clicked() {
@@ -365,7 +365,7 @@ impl View {
                     ui.horizontal(|ui| {
                         // The button has its place beside the text, however long that is.
                         ui.vertical(|ui| {
-                            ui.set_max_width(width - 76.0);
+                            ui.set_max_width(width - 62.0);
                             ui.add(egui::Label::new(RichText::new(text).color(if bad { RED_TEXT } else { TEXT })).wrap());
                         });
                         close = ui.button("OK").clicked();
@@ -380,7 +380,7 @@ impl View {
     fn windows(&mut self, ui: &mut Ui) {
         if let Some(fingerprint) = self.state.question.clone() {
             let modal = Modal::new(Id::unique("host")).show(ui.ctx(), |ui| {
-                ui.set_width(460.0);
+                ui.set_width(400.0);
                 parts::heading(ui, "Is this your server?");
                 ui.label(format!(
                     "PodBooth has never seen {} before. Nothing was sent yet. Its key is:",
@@ -406,7 +406,7 @@ impl View {
         }
         if self.settings_open {
             let modal = Modal::new(Id::unique("settings")).show(ui.ctx(), |ui| {
-                ui.set_width(380.0);
+                ui.set_width(340.0);
                 parts::heading(ui, "Settings");
                 let settings = &mut self.state.settings;
                 ui.horizontal(|ui| {

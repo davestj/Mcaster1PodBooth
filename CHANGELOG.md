@@ -2,6 +2,7 @@
 
 ## Not released yet
 
+- Smaller text, buttons, fields and icons, so more fits on the screen. Settings still makes everything larger, up to 200 percent.
 - Teleprompter: write a script for each episode in Plan, and show it in Record on a second monitor, on a TV that the system uses as a
   display, or in a window. Speed in words a minute, size of the letters, mirror image, and rolling along with the recording. Space,
   the arrow keys and remote controls for slides work too.

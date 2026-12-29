@@ -58,7 +58,7 @@ pub fn main_button(ui: &mut Ui, text: &str, on: bool) -> Response {
         w.inactive.weak_bg_fill = GOLD;
         w.hovered.weak_bg_fill = theme::GOLD_HOVER;
         w.active.weak_bg_fill = GOLD;
-        ui.add_enabled(on, Button::new(words).min_size(vec2(0.0, 44.0)))
+        ui.add_enabled(on, Button::new(words).min_size(vec2(0.0, theme::MAIN)))
     })
     .inner
 }
@@ -92,7 +92,7 @@ fn entry(ui: &mut Ui, name: &str, edit: TextEdit) -> Response {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         let label = ui.label(RichText::new(name).size(theme::SMALL).color(DIM));
-        let edit = edit.desired_width(f32::INFINITY).margin(vec2(10.0, 8.0)).text_color(TEXT);
+        let edit = edit.desired_width(f32::INFINITY).margin(vec2(8.0, 6.0)).text_color(TEXT);
         ui.add(edit).labelled_by(label.id)
     })
     .inner
@@ -139,9 +139,9 @@ pub fn room_tab(ui: &mut Ui, which: Icon, name: &str, chosen: bool, space: Vec2,
     }
     let color = if chosen { Color32::WHITE } else { DIM };
     let (at, words, anchor) = if below {
-        (rect.center_top() + vec2(0.0, 18.0), rect.center_bottom() - vec2(0.0, 5.0), Align2::CENTER_BOTTOM)
+        (rect.center_top() + vec2(0.0, 14.0), rect.center_bottom() - vec2(0.0, 3.0), Align2::CENTER_BOTTOM)
     } else {
-        (rect.left_center() + vec2(24.0, 0.0), rect.left_center() + vec2(44.0, 0.0), Align2::LEFT_CENTER)
+        (rect.left_center() + vec2(19.0, 0.0), rect.left_center() + vec2(35.0, 0.0), Align2::LEFT_CENTER)
     };
     let size = if below { theme::SMALL } else { theme::BODY };
     paint.text(words, anchor, name, theme::heavy(size), color);
@@ -293,7 +293,7 @@ pub fn waveform(ui: &mut Ui, name: &str, outline: &[f32], strip: &Strip, height:
 pub fn slider(ui: &mut Ui, name: &str, value: &mut f32, most: std::ops::RangeInclusive<f32>, unit: &str) -> bool {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        ui.spacing_mut().slider_width = 130.0;
+        ui.spacing_mut().slider_width = theme::SLIDER;
         let label = ui.label(RichText::new(name).size(theme::SMALL).color(DIM));
         let slider = Slider::new(value, most).suffix(unit).max_decimals(1).trailing_fill(true);
         ui.add(slider).labelled_by(label.id).changed()
@@ -305,7 +305,7 @@ pub fn slider(ui: &mut Ui, name: &str, value: &mut f32, most: std::ops::RangeInc
 pub fn side(ui: &mut Ui, value: &mut f32) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        ui.spacing_mut().slider_width = 130.0;
+        ui.spacing_mut().slider_width = theme::SLIDER;
         let label = ui.label(RichText::new("Left or right").size(theme::SMALL).color(DIM));
         let mut percent = *value * 100.0;
         let words = |v: f64, _: std::ops::RangeInclusive<usize>| match v.round() as i32 {
@@ -335,7 +335,7 @@ pub fn volume(ui: &mut Ui, name: &str, gain: &mut f32) -> bool {
 
 /// Which part of the whole is shown. Returns the second to put in the middle.
 pub fn overview(ui: &mut Ui, view: Span, length: f64) -> Option<f64> {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::click_and_drag());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 15.0), Sense::click_and_drag());
     response.widget_info(|| WidgetInfo::labeled(Role::ScrollBar, true, "Part that is shown"));
     ui.painter().rect(rect, 6, theme::WINDOW, Stroke::new(1.0, EDGE), StrokeKind::Inside);
     let x_of = |s: f64| rect.left() + (s / length.max(1e-6)) as f32 * rect.width();
@@ -376,7 +376,7 @@ pub fn cover(ui: &mut Ui, cover: Option<&Cover>, waiting: bool, side: f32) {
 }
 
 pub fn progress(ui: &mut Ui, part: f32, what: &str) {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
     let text = format!("{what}: {:.0}%", part * 100.0);
     response.widget_info(|| WidgetInfo::labeled(Role::ProgressIndicator, true, &text));
     ui.painter().rect_filled(rect, 8, theme::WINDOW);
