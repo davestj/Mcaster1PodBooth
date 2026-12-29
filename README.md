@@ -48,7 +48,13 @@ every push. Keep copies of recordings that matter.
 
 ## Get it
 
-Installers will be on [mcaster1.com/mcaster1podbooth](https://mcaster1.com/mcaster1podbooth/). In the app, **Settings > Check for
+| System | File | Needs |
+|---|---|---|
+| macOS | `.dmg` or `.pkg`, signed and notarized | macOS 13 or later, Apple silicon or Intel |
+| Windows | setup program, signed; an early test | Windows 10 or 11, 64-bit |
+| Debian, Ubuntu | `.deb`, signed; an early test | Debian 13 or Ubuntu 24.04, or later; 64-bit Intel/AMD |
+
+All are on [mcaster1.com/mcaster1podbooth](https://mcaster1.com/mcaster1podbooth/) as soon as they are ready. In the app, **Settings > Check for
 updates** tells whether there is a newer version.
 
 ## Build and run

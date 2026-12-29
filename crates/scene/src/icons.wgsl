@@ -131,13 +131,7 @@ fn shape(id: u32, p: vec2f) -> Shape {
             s.d.z = bar(p, vec2f(0.0, -0.32), vec2f(0.24, 0.16), 0.06);
             s.a = STEEL; s.b = DEEP; s.c = GOLD;
         }
-        case 11u: { // the app: the microphone in its booth
-            s.d.x = bar(p, vec2f(0.0), vec2f(1.08), 0.32);
-            let q = p * 1.45;
-            s.d.y = min(cradle(q), FAR) / 1.45;
-            s.d.z = mic(q) / 1.45;
-            s.a = vec3f(0.07, 0.30, 0.62); s.b = WHITE; s.c = GOLD;
-        }
+        // The last place in the sheet is for the app itself: app_icon.wgsl.
         default: {}
     }
     return s;

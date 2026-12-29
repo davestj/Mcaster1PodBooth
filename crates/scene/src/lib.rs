@@ -9,6 +9,8 @@ use eframe::wgpu;
 
 pub const BOOTH: &str = include_str!("booth.wgsl");
 pub const ICONS: &str = include_str!("icons.wgsl");
+/// The app's own icon, a scene of its own.
+pub const APP_ICON: &str = include_str!("app_icon.wgsl");
 
 struct Gpu {
     pipeline: wgpu::RenderPipeline,
@@ -132,7 +134,7 @@ mod tests {
     /// Mistakes in them would only be found when the window opens.
     #[test]
     fn the_shaders_are_valid() {
-        for (name, code) in [("booth", super::BOOTH), ("icons", super::ICONS)] {
+        for (name, code) in [("booth", super::BOOTH), ("icons", super::ICONS), ("app icon", super::APP_ICON)] {
             let module = wgsl::parse_str(code).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(code)));
             let mut validator = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::empty());
             validator.validate(&module).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(code)));

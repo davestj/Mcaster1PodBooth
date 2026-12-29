@@ -6,6 +6,8 @@
 - Record a mixer or a stereo microphone as one stereo track.
 - Hear yourself on your headphones while you record, in stereo. It switches itself off when speakers feed the microphone.
 - Place each voice between left and right.
+- A new icon: the microphone in its booth, drawn in 3D.
+- Installers: macOS for Apple silicon and Intel, Windows, and Debian and Ubuntu, all signed.
 
 ## 0.1.0-alpha - 2026-12-29
 

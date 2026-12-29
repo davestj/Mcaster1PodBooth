@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use eframe::egui::{Rect, pos2, vec2};
 use eframe::wgpu;
-use podbooth_scene::{BOOTH, Booth, ICONS, bytes, full_pipeline};
+use podbooth_scene::{APP_ICON, BOOTH, Booth, ICONS, bytes, full_pipeline};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -94,6 +94,9 @@ impl Gpu {
 
     /// One icon by itself. The shader draws a sheet, so the others are drawn too and cut away.
     fn icon(&self, id: u32, side: u32) -> Result<image::RgbaImage> {
+        if id == APP {
+            return Ok(self.draw(APP_ICON, (side, side), &[side as f32, 1.0, 0.0, 0.0], 0)?.0);
+        }
         let code = ICONS.replace("let id = u32(cell.y * sheet.columns + cell.x);", &format!("let id = {id}u;"));
         Ok(self.draw(&code, (side, side), &[side as f32, 1.0, 0.0, 0.0], 0)?.0)
     }
@@ -133,9 +136,14 @@ fn main() -> Result<()> {
     match what.as_str() {
         "icons" => {
             let (sheet, _) = gpu.draw(ICONS, (CELL * COLUMNS, CELL * ROWS), &[CELL as f32, COLUMNS as f32, 0.0, 0.0], 0)?;
+            let mut sheet = sheet;
+            let app = gpu.icon(APP, CELL)?;
+            image::imageops::replace(&mut sheet, &app, i64::from(APP % COLUMNS * CELL), i64::from(APP / COLUMNS * CELL));
             straight(sheet).save(to.join("icons.png"))?;
             let mut all = Vec::new();
-            for (kind, side) in [(b"ic07", 128), (b"ic08", 256), (b"ic09", 512), (b"ic10", 1024)] {
+            for (kind, side) in
+                [(b"icp4", 16), (b"icp5", 32), (b"icp6", 64), (b"ic07", 128), (b"ic08", 256), (b"ic09", 512), (b"ic10", 1024)]
+            {
                 let picture = straight(gpu.icon(APP, side)?);
                 if side == 256 {
                     picture.save(to.join("app.png"))?;

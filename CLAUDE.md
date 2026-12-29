@@ -6,7 +6,6 @@ Standalone podcast studio in Rust. Read `docs/REQUIREMENTS.md`, `docs/DESIGN.md`
 
 - 100% Rust, as `docs/REQUIREMENTS.md` defines it. A new exception needs Dave's approval first.
 - Commits and PRs have no Claude/Anthropic attribution. No backup files (`.bak`, `~`, `.orig`).
-- Commit and push only when Dave says so.
 - Nothing is "done" without printed proof: `ffprobe` for sound files, a screenshot for screens, a real upload for publishing.
 - The older apps are read-only references: `../Mcaster1Studio`, `../Mcaster1DSPEncoder` (podcast web studio: branch `origin/linux-dev`).
 - The sound callback does not allocate, lock, log, do I/O or panic.
@@ -37,3 +36,14 @@ Standalone podcast studio in Rust. Read `docs/REQUIREMENTS.md`, `docs/DESIGN.md`
 - Sounds are copied into `sounds/` of the show in stereo at -17 LUFS, which is -20 on each side like a voice. Every finished file is stereo at -16 LUFS and 128 kbps, with the voices in the middle; recordings have one channel for each microphone, or two for a stereo track. `Mix` lays them below the voices; the soundboard only notes a `Cue` in the take, so its sounds can still be moved out later.
 - Tests that need the soundboard to be heard: output to "Loopback Audio", never to the loudspeakers.
 - Never change the sample rate of a device: every other program would hear it.
+
+## Releases
+
+1. Raise the version in `Cargo.toml`, add it to `CHANGELOG.md`, commit and push.
+2. `cargo xtask mac`, `cargo xtask linux`, `cargo xtask windows`: signed installers of that commit in `dist/`. Windows asks a person for
+   the PIN of the YubiKey. Never store the PIN. The keys for Linux stay on `mc1desktop`.
+3. New screenshots into `../html/mcaster1podbooth/images/`, with made-up shows, never Dave's own.
+4. In `../ansible`: `pull-podbooth.yml`, then `deploy-podbooth.yml -e '{"notes": "What is new"}'`. It uploads what is in `dist/`, writes
+   `version.json`, and checks the live answer of `api/updates.php`, which the app asks.
+- Never upload another file under a version that is already out: raise the version.
+- The app's icon is `crates/scene/src/app_icon.wgsl`. After `cargo xtask icons`, make `packaging/windows/app.ico` again too.

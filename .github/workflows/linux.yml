@@ -13,3 +13,29 @@ jobs:
     uses: ./.github/workflows/test.yml
     with:
       os: ubuntu-24.04
+  # The package, installed on a clean Debian, must start and draw its window.
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: package-${{ hashFiles('Cargo.lock') }}
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config dpkg-dev
+      - run: cargo xtask deb
+      - name: Install and start it on Debian 13
+        run: |
+          docker run --rm -v "$PWD/dist:/dist" debian:13 bash -ec '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends /dist/*.deb xvfb xauth mesa-vulkan-drivers > /dev/null
+            mcaster1podbooth --version
+            MC1PODBOOTH_DIR=/tmp/shows timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" mcaster1podbooth --room plan --screenshot /dist/debian.png
+            ls -l /dist/debian.png'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: debian
+          path: dist/debian.png
