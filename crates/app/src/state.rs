@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::cameras::{self, Cameras, Choice, Eye, Filming, Sight};
 use crate::cover::Cover;
 use crate::prompter::{self, Prompter, Reading};
+use crate::screens::{self, Screen};
 use crate::wizard::Wizard;
 use crate::work::{self, Job, Sent, Shipment};
 
@@ -186,6 +187,8 @@ pub struct State {
     /// Number of the take that is shown.
     pub take: Option<u32>,
     pub outlines: Vec<Vec<f32>>,
+    /// The cameras of that take, while they are looked at.
+    pub screens: Vec<Screen>,
     outlining: Option<Job<Vec<Vec<f32>>>>,
     player: Option<Player>,
     pub at: f64,
@@ -274,6 +277,7 @@ impl State {
             desk: 240.0,
             take: None,
             outlines: Vec::new(),
+            screens: Vec::new(),
             outlining: None,
             player: None,
             at: 0.0,
@@ -844,7 +848,7 @@ impl State {
         } else if eye.free() {
             eye.tries += 1;
             let begun = match self.episode.and_then(|i| self.episodes.get_mut(i)) {
-                Some(episode) => episode.begin_film(&name),
+                Some(episode) => episode.begin_film(&name, &eye.id),
                 None => return,
             };
             let Some(path) = self.attempt(begun) else { return };
@@ -965,6 +969,7 @@ impl State {
         (self.last_change, self.replay) = (None, None);
         (self.undo, self.redo, self.selection) = (Vec::new(), Vec::new(), None);
         self.outlines.clear();
+        self.screens.clear();
         let length = self.length();
         self.view = (0.0, length.max(CLOSEST));
         self.outlining = self.files().map(|files| work::outlines(files, (length * DETAIL).ceil() as usize));
@@ -997,6 +1002,7 @@ impl State {
         let Some(episode) = self.episode.and_then(|i| self.episodes.get_mut(i)) else { return };
         let Some(take) = episode.info.takes.iter_mut().find(|t| Some(t.number) == number) else { return };
         let before = take.clone();
+        let films = before.angles().to_vec();
         if !change(take) {
             self.tell("Nothing of the take would remain.", true);
             return;
@@ -1004,6 +1010,7 @@ impl State {
         if *take == before {
             return;
         }
+        let heard = take.angles() == films;
         let now = Instant::now();
         let same = self.last_change.as_ref().is_some_and(|(w, at)| w == what && now - *at < Duration::from_secs(1));
         if !same || what.is_empty() {
@@ -1012,7 +1019,48 @@ impl State {
         self.last_change = Some((what.to_owned(), now));
         self.redo.clear();
         self.touch();
-        self.replay = Some(now);
+        // Another camera sounds the same.
+        if heard {
+            self.replay = Some(now);
+        }
+    }
+
+    /// Looks at the films where the white line is. Only in Edit, and not before their files are complete.
+    fn watch(&mut self) {
+        if self.room != Room::Edit || self.recording() || self.cameras.filming() {
+            self.screens.clear();
+            return;
+        }
+        if self.screens.is_empty()
+            && let (Some(episode), Some(take)) = (self.episode(), self.current())
+            && !take.films.is_empty()
+        {
+            self.screens = screens::open(&episode.folder, take);
+        }
+        self.screens.iter().for_each(|s| s.go(self.at));
+    }
+
+    /// Shows another camera from the white line on.
+    pub fn look_at(&mut self, camera: &str) {
+        let at = self.at;
+        self.change("", |t| {
+            t.look_at(at, camera);
+            true
+        });
+    }
+
+    /// Lets the cameras follow who talks.
+    pub fn follow_voices(&mut self) {
+        let outlines = std::mem::take(&mut self.outlines);
+        let mut found = false;
+        self.change("", |t| {
+            found = t.follow_voices(&outlines, DETAIL);
+            true
+        });
+        self.outlines = outlines;
+        if !found {
+            self.tell("Give each camera the same name as the microphone of the person it shows. Two people need both.", true);
+        }
     }
 
     pub fn cut(&mut self) {
@@ -1253,6 +1301,7 @@ impl State {
             self.replay = None;
             self.go_to(self.at);
         }
+        self.watch();
         if let Some(done) = self.outlining.as_ref().and_then(Job::poll) {
             self.outlining = None;
             self.outlines = done.unwrap_or_default();
@@ -1301,6 +1350,7 @@ impl State {
             || self.finishing.is_some()
             || self.sending.is_some()
             || self.outlining.is_some()
+            || self.screens.iter().any(|s| s.waits(self.at))
             || self.painting.is_some()
             || self.importing.is_some()
             || !self.shots.is_empty()

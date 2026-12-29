@@ -11,6 +11,35 @@ use std::time::{Duration, Instant};
 #[path = "macos.rs"]
 mod system;
 
+#[cfg(target_os = "macos")]
+#[path = "macos_file.rs"]
+mod file;
+
+#[cfg(not(target_os = "macos"))]
+mod file {
+    use crate::Picture;
+    use std::path::Path;
+
+    pub enum File {}
+    pub enum Pictures {}
+
+    impl File {
+        pub fn open(_: &Path) -> Result<Self, String> {
+            Err("video works only on macOS so far".into())
+        }
+
+        pub fn pictures(&self, _: f64) -> Result<Pictures, String> {
+            match *self {}
+        }
+    }
+
+    impl Pictures {
+        pub fn next(&mut self, _: impl Fn(f64) -> bool) -> Result<Option<(f64, Option<Picture>)>, String> {
+            match *self {}
+        }
+    }
+}
+
 #[cfg(not(target_os = "macos"))]
 mod system {
     use super::{Device, Shared};
@@ -42,6 +71,10 @@ mod system {
         }
     }
 }
+
+mod film;
+
+pub use film::Film;
 
 /// Doesn't switch anything on. `WORKS` is false where this system has no cameras for us yet.
 pub use system::{WORKS, cameras};

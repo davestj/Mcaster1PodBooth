@@ -488,3 +488,47 @@ fn four_people_read_together() {
     assert_eq!(state(&mut harness).episode().unwrap().info.scripts.len(), 1);
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+#[test]
+fn cameras_are_switched_in_edit() {
+    let folder = folder("films");
+    let mut harness = window(&folder, 1180.0, 760.0);
+    type_in(&mut harness, "Name of the show", "Friday Night Talk");
+    click(&mut harness, "Create show");
+    type_in(&mut harness, "Title of the new episode", "Pilot");
+    click(&mut harness, "Create episode");
+    record(state(&mut harness), false);
+    let s = state(&mut harness);
+    for (name, camera) in [("Host", "a"), ("Guest 1", "b")] {
+        // Nothing that could be played, which is a problem of the film and not of the take.
+        std::fs::write(s.episodes[0].begin_film(name, camera).unwrap(), "x").unwrap();
+    }
+    s.show_take(Some(1));
+    s.room = Room::Edit;
+    harness.run_steps(6);
+    let seen = |h: &mut Harness<'static, Option<View>>, at| state(h).current().unwrap().seen(at).unwrap().to_owned();
+    state(&mut harness).go_to(2.0);
+    click(&mut harness, "Show Guest 1");
+    assert_eq!([1.0, 3.0].map(|t| seen(&mut harness, t)), ["a", "b"]);
+    harness.get_by_label("Who is seen: 1 changes");
+    // Already on: nothing happens. Then only one camera, and back.
+    click(&mut harness, "Show Guest 1");
+    click(&mut harness, "Only one camera");
+    assert_eq!(seen(&mut harness, 3.0), "a");
+    state(&mut harness).undo();
+    assert_eq!(seen(&mut harness, 3.0), "b");
+    // Outlines come from another thread.
+    for _ in 0..200 {
+        if !state(&mut harness).outlines.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        harness.run_steps(1);
+    }
+    click(&mut harness, "Follow who talks");
+    assert!(state(&mut harness).news.as_ref().is_none_or(|n| !n.bad));
+    state(&mut harness).room = Room::Plan;
+    harness.run_steps(2);
+    assert!(state(&mut harness).screens.is_empty(), "files are closed again");
+    std::fs::remove_dir_all(folder).unwrap();
+}

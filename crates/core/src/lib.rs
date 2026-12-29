@@ -3,6 +3,8 @@
 //! and backed up without this program.
 #![forbid(unsafe_code)]
 
+mod angles;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -12,6 +14,8 @@ use anyhow::{Context, Result, ensure};
 use jiff::ZonedDateTime;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+
+pub use angles::Angle;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -126,6 +130,9 @@ pub struct Take {
     pub tracks: Vec<Track>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub films: Vec<Film>,
+    /// Changes of the camera that viewers see.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    angles: Vec<Angle>,
 }
 
 impl Take {
@@ -225,6 +232,8 @@ pub struct Track {
 pub struct Film {
     /// Who or what it shows.
     pub name: String,
+    /// Id of the camera.
+    pub camera: String,
     /// Name of the file in the folder of the episode.
     pub file: String,
     /// Where its first picture belongs, in seconds of the take. Slightly before 0 if the camera was faster.
@@ -381,14 +390,14 @@ impl Episode {
     }
 
     /// A new film of the last take. Its file is still to be written.
-    pub fn begin_film(&mut self, name: &str) -> Result<PathBuf> {
+    pub fn begin_film(&mut self, name: &str, camera: &str) -> Result<PathBuf> {
         let take = self.info.takes.last_mut().context("there is no take")?;
         let first = format!("take-{:02}-camera-{}", take.number, slug(name));
         let names = std::iter::once(format!("{first}.mov")).chain((2..).map(|i| format!("{first}-{i}.mov")));
         let taken = |file: &String| take.films.iter().any(|f| f.file == *file) || self.folder.join(file).exists();
         let file = names.into_iter().find(|f| !taken(f)).context("there is no free name")?;
         let path = self.folder.join(&file);
-        take.films.push(Film { name: name.to_owned(), file, ..Film::default() });
+        take.films.push(Film { name: name.to_owned(), camera: camera.to_owned(), file, ..Film::default() });
         self.save()?;
         Ok(path)
     }
@@ -581,7 +590,7 @@ mod tests {
         assert_eq!(episode.begin_take(48_000, &["Host".into()]).unwrap().number, 2);
         // Two cameras of the same name, and a file nobody knows about.
         fs::write(episode.folder.join("take-02-camera-host-2.mov"), "x").unwrap();
-        let names = [0, 1].map(|_| episode.begin_film("Host").unwrap().file_name().unwrap().to_owned());
+        let names = [0, 1].map(|_| episode.begin_film("Host", "1").unwrap().file_name().unwrap().to_owned());
         assert_eq!(names, ["take-02-camera-host.mov", "take-02-camera-host-3.mov"]);
         assert_eq!(show.episodes().0, vec![episode], "films are saved");
         fs::remove_dir_all(library).unwrap();

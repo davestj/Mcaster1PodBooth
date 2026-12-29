@@ -7,11 +7,12 @@ use eframe::egui::{
     load::SizedTexture, pos2, vec2,
 };
 
-use podbooth_core::{Cue, Marker, Span};
+use podbooth_core::{Cue, Marker, Span, Take};
 
 use crate::cameras::{Eye, Sight};
 use crate::cover::Cover;
 use crate::icons::{self, Icon, icon};
+use crate::screens::Screen;
 use crate::state::{DETAIL, Level};
 use crate::theme::{self, BLUE, CORP, CYAN, DIM, EDGE, GLASS, GOLD, GREEN, NAVY, RED, TEXT};
 
@@ -376,6 +377,73 @@ pub fn cover(ui: &mut Ui, cover: Option<&Cover>, waiting: bool, side: f32) {
     ui.painter().rect_stroke(rect, 10, Stroke::new(1.0, EDGE), StrokeKind::Inside);
 }
 
+/// What a camera recorded at this second. A gold frame marks the one that viewers see. True if it was clicked.
+pub fn screen(ui: &mut Ui, screen: &mut Screen, at: f64, seen: bool) -> bool {
+    let size = vec2(theme::CAMERA, theme::CAMERA * 9.0 / 16.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, seen, format!("Show {}", screen.name)));
+    ui.painter().rect_filled(rect, 8, theme::WINDOW);
+    let known = screen.shown.as_ref().map(|(_, part, number)| (*part, *number));
+    let picture = screen.picture(at);
+    if let Some((part, new)) = picture.as_ref().filter(|(part, new)| known != Some((*part, new.number))) {
+        let image = ColorImage::from_rgba_unmultiplied([new.width, new.height], &new.data);
+        match &mut screen.shown {
+            Some((texture, p, number)) => {
+                texture.set(image, TextureOptions::LINEAR);
+                (*p, *number) = (*part, new.number);
+            }
+            shown => *shown = Some((ui.ctx().load_texture("film", image, TextureOptions::LINEAR), *part, new.number)),
+        }
+    }
+    if let (Some((texture, ..)), Some(_)) = (&screen.shown, picture) {
+        fill(ui, rect, texture);
+    } else if let Some(why) = screen.problem(at) {
+        let label = eframe::egui::Label::new(RichText::new(why).size(theme::SMALL).color(theme::RED_TEXT)).wrap();
+        ui.put(rect.shrink(10.0), label);
+    }
+    let tag = ui.painter().layout_no_wrap(screen.name.clone(), theme::heavy(theme::SMALL), TEXT);
+    let ground = Rect::from_min_size(rect.min + vec2(14.0, 8.0), tag.size()).expand2(vec2(7.0, 3.0));
+    ui.painter().rect_filled(ground, 6, NAVY.gamma_multiply(0.9));
+    ui.painter().galley(ground.min + vec2(7.0, 3.0), tag, TEXT);
+    let line = if seen { Stroke::new(3.0, GOLD) } else { Stroke::new(1.0, if response.has_focus() { GOLD } else { EDGE }) };
+    ui.painter().rect_stroke(rect, 8, line, StrokeKind::Inside);
+    response.clicked()
+}
+
+/// Who is seen when, above the tracks and with the same scale.
+pub fn angles(ui: &mut Ui, take: &Take, (from, to): Span, at: f64) {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
+    let cameras = take.cameras();
+    let changes = take.angles().len();
+    response.widget_info(|| WidgetInfo::labeled(Role::Image, true, format!("Who is seen: {changes} changes")));
+    let paint = ui.painter().with_clip_rect(rect);
+    let x_of = |s: f64| rect.left() + ((s - from) / (to - from).max(1e-6)) as f32 * rect.width();
+    let mut starts = vec![0.0];
+    starts.extend(take.angles().iter().map(|a| a.at).filter(|a| *a > 0.0));
+    for (i, start) in starts.iter().enumerate() {
+        let end = starts.get(i + 1).copied().unwrap_or(take.seconds());
+        let Some(which) = take.seen(*start).and_then(|c| cameras.iter().position(|(id, _)| id == c)) else { continue };
+        let part = Rect::from_x_y_ranges(x_of(*start)..=x_of(end), rect.y_range());
+        // Names tell them apart too, not only the colors.
+        let (color, ink) = [(CORP, TEXT), (CYAN, NAVY), (GREEN, NAVY), (theme::RAISED, TEXT)][which % 4];
+        paint.rect_filled(part.shrink2(vec2(0.5, 0.0)), 4, color);
+        let left = part.left().max(rect.left()) + 6.0;
+        let name = paint.layout_no_wrap(cameras[which].1.clone(), theme::heavy(theme::SMALL), ink);
+        if left + name.size().x < part.right().min(rect.right()) - 2.0 {
+            paint.galley(pos2(left, rect.center().y - name.size().y / 2.0), name, ink);
+        }
+    }
+    paint.vline(x_of(at), rect.y_range(), Stroke::new(2.0, Color32::WHITE));
+}
+
+/// Pictures of any shape keep it.
+fn fill(ui: &Ui, rect: Rect, texture: &TextureHandle) {
+    let size = texture.resolution_vec2();
+    let size = size * (rect.width() / size.x).min(rect.height() / size.y);
+    let image = Image::from_texture(SizedTexture::new(texture.id(), size)).corner_radius(8);
+    image.paint_at(ui, Rect::from_center_size(rect.center(), size));
+}
+
 /// What a camera sees, or why it sees nothing.
 pub fn camera(ui: &mut Ui, eye: &mut Eye) {
     let wide = ui.available_width();
@@ -408,11 +476,7 @@ pub fn camera(ui: &mut Ui, eye: &mut Eye) {
         }
     }
     if let Some((texture, _)) = &eye.shown {
-        // Upright and square pictures keep their shape.
-        let size = texture.resolution_vec2();
-        let size = size * (rect.width() / size.x).min(rect.height() / size.y);
-        let image = Image::from_texture(SizedTexture::new(texture.id(), size)).corner_radius(8);
-        image.paint_at(ui, Rect::from_center_size(rect.center(), size));
+        fill(ui, rect, texture);
     }
     let color = if live { theme::RED } else { EDGE };
     ui.painter().rect_stroke(rect, 8, Stroke::new(if live { 2.0 } else { 1.0 }, color), StrokeKind::Inside);

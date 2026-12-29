@@ -60,12 +60,12 @@ fn time(seconds: i64) -> CMTime {
     CMTime { value: seconds, timescale: 1, flags: CMTimeFlags::Valid, epoch: 0 }
 }
 
-fn seconds(time: CMTime) -> Option<f64> {
+pub fn seconds(time: CMTime) -> Option<f64> {
     (time.flags.contains(CMTimeFlags::Valid) && time.timescale > 0).then(|| time.value as f64 / f64::from(time.timescale))
 }
 
 /// With the number of the system and what lies below it, because the words alone often say nothing.
-fn words(error: Option<Retained<NSError>>) -> String {
+pub fn words(error: Option<Retained<NSError>>) -> String {
     let Some(error) = error else { return "the system doesn't say why".into() };
     let mut words = format!("{} ({} {})", error.localizedDescription(), error.domain(), error.code());
     if let Some(reason) = error.localizedFailureReason() {
@@ -193,7 +193,7 @@ impl Writer {
 }
 
 /// Reads the two planes of a picture.
-fn preview(image: &CVPixelBuffer) -> Option<Picture> {
+pub fn preview(image: &CVPixelBuffer) -> Option<Picture> {
     let kind = CVPixelBufferGetPixelFormatType(image);
     let full = kind == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
     if !full && kind != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange || CVPixelBufferGetPlaneCount(image) != 2 {

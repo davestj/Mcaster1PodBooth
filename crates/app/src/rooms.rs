@@ -709,15 +709,24 @@ fn cameras(ui: &mut Ui, state: &mut State) {
 }
 
 /// The films of a take.
-fn films(ui: &mut Ui, state: &State, take: &Take) {
+fn films(ui: &mut Ui, state: &mut State, take: &Take) {
     if take.films.is_empty() {
         return;
     }
     ui.horizontal_wrapped(|ui| {
         heading(ui, "Cameras");
-        for film in &take.films {
-            let long = if film.seconds > 0.0 { format!("  ·  {}", parts::time(film.seconds)) } else { String::new() };
-            ui.label(RichText::new(format!("{}{long}", film.name)).color(TEXT)).on_hover_text(&film.file);
+        let several = state.screens.len() > 1;
+        if several {
+            let about = "Shows whoever talks. A camera belongs to the microphone with the same name.";
+            if ui.add_enabled(!state.outlines.is_empty(), Button::new("Follow who talks")).on_hover_text(about).clicked() {
+                state.follow_voices();
+            }
+            if !take.angles().is_empty() && ui.button("Only one camera").clicked() {
+                state.change("", |t| {
+                    t.forget_angles();
+                    true
+                });
+            }
         }
         let folder = state.episode().map(|e| e.folder.clone());
         if let (true, Some(folder), Some(film)) = (cfg!(target_os = "macos"), folder, take.films.first())
@@ -725,7 +734,25 @@ fn films(ui: &mut Ui, state: &State, take: &Take) {
         {
             let _ = std::process::Command::new("open").arg("-R").arg(folder.join(&film.file)).spawn();
         }
+        if several {
+            dim(ui, "Click a picture to show it from the white line on");
+        }
     });
+    let (at, mut chosen) = (state.at, None);
+    let seen = take.seen(at).map(str::to_owned);
+    ui.with_layout(Layout::left_to_right(Align::Min).with_main_wrap(true), |ui| {
+        for screen in &mut state.screens {
+            if parts::screen(ui, screen, at, seen.as_ref() == Some(&screen.camera)) {
+                chosen = Some(screen.camera.clone());
+            }
+        }
+    });
+    if let Some(camera) = chosen.filter(|c| seen.as_ref() != Some(c)) {
+        state.look_at(&camera);
+    }
+    if state.screens.len() > 1 {
+        parts::angles(ui, take, state.view, at);
+    }
 }
 
 pub fn edit(ui: &mut Ui, state: &mut State, area: Rect) {
@@ -765,7 +792,7 @@ pub fn edit(ui: &mut Ui, state: &mut State, area: Rect) {
                 cutting(ui, state, &take);
                 let (count, open) = (take.tracks.len() as f32, area.width() >= 780.0);
                 // Room for the lines below: each voice, the fades, and the markers.
-                let below = if take.films.is_empty() { 0.0 } else { theme::BUTTON + 8.0 }
+                let below = if take.films.is_empty() { 0.0 } else { theme::BUTTON + theme::CAMERA * 9.0 / 16.0 + 44.0 }
                     + if open { 50.0 * (count + 1.0) + 20.0 } else { 0.0 }
                     + if take.markers.is_empty() { 0.0 } else { 62.0 }
                     + if take.cues.is_empty() { 0.0 } else { theme::BUTTON + 8.0 };

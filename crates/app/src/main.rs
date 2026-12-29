@@ -9,6 +9,7 @@ mod icons;
 mod parts;
 mod prompter;
 mod rooms;
+mod screens;
 mod state;
 #[cfg(test)]
 mod tests;
