@@ -14,6 +14,7 @@ use crate::rooms;
 use crate::state::{Room, State};
 use crate::theme::{self, DIM, EDGE, GAP, GLASS, GREEN, RED, RED_TEXT, Size, TEXT};
 use crate::updates::{self, Release};
+use crate::wizard::Wizard;
 use crate::work::{self, Job};
 
 const SAMPLES: u16 = 4;
@@ -62,6 +63,7 @@ pub fn run(options: Options) -> Result<(), String> {
             state.room = options.room.unwrap_or_default();
             state.forced_input = options.input;
             state.record_for = options.record;
+            state.wizard = options.wizard.then(|| Wizard::new(&state));
             if let Some(screen) = options.prompter {
                 state.prompter.on = true;
                 state.settings.prompter.screen = if screen == "window" { String::new() } else { screen };
@@ -206,7 +208,7 @@ impl View {
     }
 
     fn keys(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() || self.state.question.is_some() || self.settings_open {
+        if ctx.egui_wants_keyboard_input() || self.state.question.is_some() || self.settings_open || self.state.wizard.is_some() {
             return;
         }
         let pressed = |key| ctx.input(|i| i.key_pressed(key) && i.modifiers.is_none());
@@ -331,7 +333,7 @@ impl View {
                 ui.label(RichText::new("Mcaster1PodBooth").font(theme::heavy(theme::TITLE - 1.0)).color(TEXT));
                 if size != Size::Compact {
                     ui.add_space(GAP);
-                    self.tabs(ui, vec2(96.0, 32.0), false);
+                    self.tabs(ui, vec2(96.0, theme::BAR - 10.0), false);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if parts::icon_button(ui, Icon::Settings, icons::SMALL, "Settings", true).clicked() {
@@ -378,6 +380,11 @@ impl View {
     }
 
     fn windows(&mut self, ui: &mut Ui) {
+        if let Some(mut wizard) = self.state.wizard.take()
+            && wizard.show(ui, &mut self.state)
+        {
+            self.state.wizard = Some(wizard);
+        }
         if let Some(fingerprint) = self.state.question.clone() {
             let modal = Modal::new(Id::unique("host")).show(ui.ctx(), |ui| {
                 ui.set_width(400.0);

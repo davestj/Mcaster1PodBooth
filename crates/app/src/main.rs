@@ -3,6 +3,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod cover;
+mod finder;
 mod icons;
 mod parts;
 mod prompter;
@@ -13,6 +14,7 @@ mod tests;
 mod theme;
 mod updates;
 mod window;
+mod wizard;
 mod work;
 
 use std::path::PathBuf;
@@ -29,6 +31,7 @@ Mcaster1PodBooth
   --size <width>x<height>
   --screenshot <file.png>  save a picture of the window and quit
   --prompter <screen>      show the teleprompter there, or in a \"window\"; --screenshot is then a picture of it, unless --room is given
+  --wizard yes             begin with connecting a screen for the teleprompter
   --check-updates          tell whether there is a newer version
   --version
 
@@ -42,6 +45,7 @@ pub struct Options {
     pub size: Option<[f32; 2]>,
     pub screenshot: Option<PathBuf>,
     pub prompter: Option<String>,
+    pub wizard: bool,
 }
 
 fn options() -> Result<Option<Options>, String> {
@@ -78,6 +82,7 @@ fn options() -> Result<Option<Options>, String> {
                 let (w, h) = value.split_once('x').ok_or_else(wrong)?;
                 options.size = Some([w.parse().map_err(|_| wrong())?, h.parse().map_err(|_| wrong())?]);
             }
+            "--wizard" => options.wizard = true,
             "--prompter" => options.prompter = Some(value),
             "--screenshot" => options.screenshot = Some(value.into()),
             _ => return Err(wrong()),

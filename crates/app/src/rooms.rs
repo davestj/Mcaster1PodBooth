@@ -39,7 +39,7 @@ pub fn plan(ui: &mut Ui, state: &mut State, size: Size, area: Rect) {
 }
 
 /// A line in a list, with a second one below it.
-fn row(ui: &mut Ui, title: &str, about: &str, chosen: bool) -> bool {
+pub fn row(ui: &mut Ui, title: &str, about: &str, chosen: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), theme::ROW), Sense::click());
     response.widget_info(|| eframe::egui::WidgetInfo::selected(eframe::egui::Role::ListBoxOption, true, chosen, title));
     let paint = ui.painter().with_clip_rect(rect);
@@ -47,8 +47,8 @@ fn row(ui: &mut Ui, title: &str, about: &str, chosen: bool) -> bool {
     let line = if chosen || response.hovered() || response.has_focus() { GOLD } else { theme::EDGE };
     paint.rect(rect, 10, fill, Stroke::new(1.0, line), StrokeKind::Inside);
     let second = if chosen { eframe::egui::Color32::WHITE } else { DIM };
-    paint.text(rect.min + vec2(11.0, 7.0), Align2::LEFT_TOP, title, theme::heavy(theme::BODY), TEXT);
-    paint.text(rect.min + vec2(11.0, 25.0), Align2::LEFT_TOP, about, eframe::egui::FontId::proportional(theme::SMALL), second);
+    paint.text(rect.min + vec2(10.0, 5.0), Align2::LEFT_TOP, title, theme::heavy(theme::BODY), TEXT);
+    paint.text(rect.min + vec2(10.0, 21.0), Align2::LEFT_TOP, about, eframe::egui::FontId::proportional(theme::SMALL), second);
     response.clicked()
 }
 
@@ -145,7 +145,7 @@ fn library(ui: &mut Ui, state: &mut State) {
                     }
                     let edit = eframe::egui::TextEdit::singleline(&mut clip.name)
                         .desired_width(ui.available_width() - 58.0)
-                        .margin(vec2(7.0, 5.0))
+                        .margin(vec2(7.0, 4.0))
                         .char_limit(60);
                     let label = dim(ui, parts::time(clip.seconds)).on_hover_text("Length");
                     changed |= ui.add(edit).labelled_by(label.id).changed();
@@ -218,6 +218,7 @@ fn library(ui: &mut Ui, state: &mut State) {
 
 /// Shows the script on another screen, and rolls it.
 fn teleprompter(ui: &mut Ui, state: &mut State) {
+    let mut connect = false;
     let words = state.episode().map_or(0, |e| e.info.script.split_whitespace().count());
     let settings = &mut state.settings.prompter;
     let prompter = &mut state.prompter;
@@ -236,6 +237,7 @@ fn teleprompter(ui: &mut Ui, state: &mut State) {
         combo
             .response
             .widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::ComboBox, true, "Screen of the teleprompter"));
+        connect = ui.button("Connect a screen").on_hover_text("A TV over Wi-Fi, or a monitor with a cable").clicked();
         if prompter.on {
             let mut board = prompter::lock(&prompter.board);
             let run = board.scroll.running();
@@ -254,6 +256,10 @@ fn teleprompter(ui: &mut Ui, state: &mut State) {
             dim(ui, format!("{} left", parts::time(board.scroll.left().ceil())));
         }
     });
+    if connect {
+        state.wizard = Some(crate::wizard::Wizard::new(state));
+        return;
+    }
     if !prompter.on {
         return;
     }
@@ -261,12 +267,7 @@ fn teleprompter(ui: &mut Ui, state: &mut State) {
         dim(ui, "This episode has no script yet. Write it in Plan.");
     }
     if !settings.screen.is_empty() && prompter.chosen(settings).is_none() {
-        let how = if cfg!(target_os = "macos") {
-            "For a TV: Control Center, Screen Mirroring, choose the TV, then Use As Separate Display."
-        } else {
-            "For a TV, connect it as a second display in the settings of the system."
-        };
-        ui.label(RichText::new(format!("Waiting for {}. {how}", settings.screen)).color(GOLD));
+        ui.label(RichText::new(format!("Waiting for {}. Connect a screen shows how.", settings.screen)).color(GOLD));
     }
     ui.horizontal_wrapped(|ui| {
         parts::slider(ui, "Words in a minute", &mut settings.speed, 60.0..=240.0, "");
@@ -524,7 +525,7 @@ fn microphones(ui: &mut Ui, state: &mut State, size: Size) {
                     }
                     let edit = eframe::egui::TextEdit::singleline(&mut mic.name)
                         .desired_width(84.0)
-                        .margin(vec2(7.0, 5.0))
+                        .margin(vec2(7.0, 4.0))
                         .char_limit(40);
                     ui.add_enabled(!recording, edit).on_hover_text("Who speaks here");
                     if *i + 1 < count {
@@ -662,7 +663,7 @@ fn chapters(ui: &mut Ui, state: &mut State) {
                     let edit = eframe::egui::TextEdit::singleline(&mut marker.name)
                         .hint_text(hint)
                         .desired_width(120.0)
-                        .margin(vec2(7.0, 5.0))
+                        .margin(vec2(7.0, 4.0))
                         .char_limit(100);
                     changed |= ui.add(edit).changed();
                     let button = ui.button("X").on_hover_text("Remove this marker");

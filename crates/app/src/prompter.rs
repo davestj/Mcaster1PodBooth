@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use eframe::egui::{
-    Align2, Color32, Context, FontId, Key, Mesh, Painter, Rect, Shape, Stroke, Ui, ViewportBuilder, ViewportId, epaint, pos2,
-    vec2,
+    Align2, Color32, Context, FontId, Key, Mesh, Painter, Rect, Shape, Stroke, StrokeKind, Ui, ViewportBuilder, ViewportId,
+    epaint, pos2, vec2,
 };
 use serde::{Deserialize, Serialize};
 
@@ -84,9 +84,16 @@ pub struct Board {
     pub version: u64,
     /// Its window was closed.
     closed: bool,
+    /// Name of the screen, while the test picture is on it.
+    test: Option<String>,
 }
 
 impl Board {
+    pub fn set_test(&mut self, screen: Option<String>) {
+        self.test = screen;
+        self.version += 1;
+    }
+
     pub fn play(&mut self, run: bool) {
         // At the end it begins again.
         let at = if run && self.scroll.now() >= self.scroll.end { 0.0 } else { self.scroll.now() };
@@ -245,6 +252,17 @@ pub fn paint(ui: &Ui, area: Rect, board: &Board) {
     let painter = ui.painter().with_clip_rect(area);
     painter.rect_filled(area, 0, Color32::BLACK);
     let letters = area.width() * board.size / 100.0;
+    if let Some(name) = &board.test {
+        let line = area.width() * 0.004;
+        painter.rect_stroke(area, 0, Stroke::new(line * 2.0, GOLD), StrokeKind::Inside);
+        let words = |y: f32, text: &str, size: f32, color| {
+            painter.text(area.center() + vec2(0.0, y), Align2::CENTER_CENTER, text, theme::heavy(size), color);
+        };
+        words(-letters * 1.3, "Your script will be here", letters, Color32::WHITE);
+        words(0.0, "in letters of this size", letters, Color32::WHITE);
+        words(letters * 1.9, name, area.width() * 0.025, GOLD);
+        return;
+    }
     let tall = letters * LEADING;
     let line = area.top() + area.height() * READING;
     let at = board.scroll.now();

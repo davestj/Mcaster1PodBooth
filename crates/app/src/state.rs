@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cover::Cover;
 use crate::prompter::{self, Prompter};
+use crate::wizard::Wizard;
 use crate::work::{self, Job, Sent, Shipment};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -173,6 +174,7 @@ pub struct State {
     /// Stops by itself after so many seconds.
     pub record_for: Option<f64>,
     pub prompter: Prompter,
+    pub wizard: Option<Wizard>,
     /// Height of what is below the booth in Record.
     pub desk: f32,
 
@@ -261,6 +263,7 @@ impl State {
             levels: Vec::new(),
             record_for: None,
             prompter: Prompter::default(),
+            wizard: None,
             desk: 240.0,
             take: None,
             outlines: Vec::new(),
@@ -1149,6 +1152,7 @@ impl State {
             || self.painting.is_some()
             || self.importing.is_some()
             || !self.shots.is_empty()
+            || self.wizard.is_some()
             || (self.prompter.on && prompter::lock(&self.prompter.board).scroll.running())
     }
 

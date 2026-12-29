@@ -63,11 +63,11 @@ Four rooms, always in the same order, on one bar: **Plan, Record, Edit, Publish.
 
 ## Easy to see
 
-- Normal text 13 points, never below 11, as in the Mac's own apps (Dave, 2026-12-29: two sizes smaller than before). The recording
+- Normal text 12 points, never below 11, as in the Mac's own apps (Dave, 2026-12-29: three sizes smaller than at first). The recording
   timer at least 42.
 - Size from 80 to 200 percent. Dark theme first, light theme and high contrast from the first beta.
 - State is never shown by color alone: it also has a word or a shape.
-- Click areas at least 28 points, and 44 in the guest page.
+- Click areas at least 24 points, and 44 in the guest page.
 - Everything works with the keyboard and has a name for screen readers.
 
 ## Responsive

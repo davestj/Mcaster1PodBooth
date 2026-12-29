@@ -396,3 +396,41 @@ fn the_teleprompter_rolls_and_keeps_its_place() {
     assert_eq!(state(&mut harness).episode().unwrap().info.script, script);
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+#[test]
+fn the_wizard_notices_a_new_screen() {
+    use crate::prompter::Screen;
+    let screen = |index, name: &str, here| Screen { index, name: name.into(), pixels: (1920, 1080), here };
+    let folder = folder("wizard");
+    let mut harness = window(&folder, 1180.0, 760.0);
+    type_in(&mut harness, "Name of the show", "Friday Night Talk");
+    click(&mut harness, "Create show");
+    state(&mut harness).prompter.screens = vec![screen(0, "Built-in", true)];
+    click(&mut harness, "Record");
+    click(&mut harness, "Connect a screen");
+    click(&mut harness, "A TV over Wi-Fi");
+    harness.get_by_label_contains("Waiting for the new screen");
+    assert!(!state(&mut harness).prompter.on);
+    // The TV is there, and gone again, and back.
+    let both = vec![screen(0, "Built-in", true), screen(1, "Living room", false)];
+    state(&mut harness).prompter.screens = both.clone();
+    harness.run_steps(3);
+    harness.get_by_label_contains("Do you see the test picture?");
+    assert!(state(&mut harness).prompter.on);
+    state(&mut harness).prompter.screens.pop();
+    harness.run_steps(3);
+    harness.get_by_label_contains("Waiting for the new screen");
+    assert!(!state(&mut harness).prompter.on && state(&mut harness).settings.prompter.screen.is_empty());
+    state(&mut harness).prompter.screens = both;
+    harness.run_steps(3);
+    // Not this one: it isn't forced on anyone again, but can still be chosen.
+    click(&mut harness, "No, try another");
+    click(&mut harness, "A monitor or TV with a cable");
+    harness.get_by_label_contains("Waiting for the new screen");
+    click(&mut harness, "Back");
+    click(&mut harness, "Living room");
+    click(&mut harness, "Yes, use this screen");
+    let state = state(&mut harness);
+    assert!(state.wizard.is_none() && state.prompter.on && state.settings.prompter.screen == "Living room");
+    std::fs::remove_dir_all(&folder).unwrap();
+}

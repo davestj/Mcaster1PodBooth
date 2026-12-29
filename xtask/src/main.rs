@@ -165,6 +165,7 @@ fn bundle(program: &Path, bundle: &Path) -> Result<()> {
         ("LSApplicationCategoryType", "public.app-category.music"),
         ("NSHumanReadableCopyright", "© 2026 David St. John. GPL-3.0-or-later"),
         ("NSMicrophoneUsageDescription", "PodBooth records your podcast with the microphone you choose."),
+        ("NSLocalNetworkUsageDescription", "PodBooth looks for TVs that can show your teleprompter."),
     ];
     let mut plist = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
@@ -173,6 +174,8 @@ fn bundle(program: &Path, bundle: &Path) -> Result<()> {
     for (key, value) in keys {
         plist += &format!("  <key>{key}</key><string>{value}</string>\n");
     }
+    // What the search for TVs may listen to.
+    plist += "  <key>NSBonjourServices</key><array><string>_airplay._tcp</string></array>\n";
     plist += "  <key>NSHighResolutionCapable</key><true/>\n</dict>\n</plist>\n";
     fs::write(contents.join("Info.plist"), plist)?;
     Ok(())

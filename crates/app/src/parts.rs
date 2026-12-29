@@ -92,7 +92,7 @@ fn entry(ui: &mut Ui, name: &str, edit: TextEdit) -> Response {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         let label = ui.label(RichText::new(name).size(theme::SMALL).color(DIM));
-        let edit = edit.desired_width(f32::INFINITY).margin(vec2(8.0, 6.0)).text_color(TEXT);
+        let edit = edit.desired_width(f32::INFINITY).margin(vec2(7.0, 4.0)).text_color(TEXT);
         ui.add(edit).labelled_by(label.id)
     })
     .inner
@@ -139,7 +139,7 @@ pub fn room_tab(ui: &mut Ui, which: Icon, name: &str, chosen: bool, space: Vec2,
     }
     let color = if chosen { Color32::WHITE } else { DIM };
     let (at, words, anchor) = if below {
-        (rect.center_top() + vec2(0.0, 14.0), rect.center_bottom() - vec2(0.0, 3.0), Align2::CENTER_BOTTOM)
+        (rect.center_top() + vec2(0.0, 13.0), rect.center_bottom() - vec2(0.0, 3.0), Align2::CENTER_BOTTOM)
     } else {
         (rect.left_center() + vec2(19.0, 0.0), rect.left_center() + vec2(35.0, 0.0), Align2::LEFT_CENTER)
     };

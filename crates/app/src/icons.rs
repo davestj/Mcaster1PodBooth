@@ -27,9 +27,9 @@ pub enum Icon {
 const COLUMNS: u32 = 4;
 const ROWS: u32 = 3;
 /// Points. An icon is only ever shown at one of these, pixel by pixel, so it is always sharp.
-pub const SMALL: f32 = 20.0;
-pub const LARGE: f32 = 34.0;
-pub const HUGE: f32 = 76.0;
+pub const SMALL: f32 = 18.0;
+pub const LARGE: f32 = 30.0;
+pub const HUGE: f32 = 70.0;
 const SIDES: [f32; 3] = [SMALL, LARGE, HUGE];
 
 pub struct Icons {
