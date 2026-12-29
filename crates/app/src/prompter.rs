@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The teleprompter: a script that rolls by itself on a second screen, in a window, or on a TV. Everything that shows it
-//! computes its place from the same clock, so nothing has to be sent while it rolls.
+//! Teleprompters: the script rolls by itself on other screens, in windows, on TVs and in browsers, one for each person.
+//! All of them compute their place from the same clock, so nothing has to be sent while they roll.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
@@ -18,30 +18,96 @@ use crate::web::Server;
 /// Parts of the width: the empty edge on both sides, and the height of a line for letters of size 1.
 pub const EDGE: f32 = 0.06;
 pub const LEADING: f32 = 1.3;
+/// Brightness of what somebody else reads. Still easy to follow.
+pub const OTHER: u8 = 135;
 /// How far down the line is that one reads.
 pub const READING: f32 = 0.36;
 
-/// Stands for the browsers of other devices, among the names of screens.
+/// Stand for what isn't a monitor, among the names of screens.
 pub const WEB: &str = "Phone, tablet or browser";
+pub const WINDOW: &str = "In a window";
+/// More people than anyone seats, and few enough for one computer to draw.
+pub const MOST: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Name of the screen. Empty: a window that can be moved.
-    pub screen: String,
     /// Words in a minute.
     pub speed: f32,
-    /// Size of the letters, in percent of the width of the screen.
-    pub size: f32,
-    /// For a pane of glass in front of the camera.
-    pub mirror: bool,
     /// Starts and stops with the recording.
     pub along: bool,
+    pub people: Vec<Person>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { screen: String::new(), speed: 130.0, size: 5.5, mirror: false, along: true }
+        Self { speed: 130.0, along: true, people: vec![Person { screen: WINDOW.into(), ..Person::new(1) }] }
+    }
+}
+
+/// Someone who reads, with a teleprompter of their own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Person {
+    /// Stays the same when others leave. Their own scripts are kept under it.
+    pub id: u32,
+    pub name: String,
+    /// Name of the screen. Empty: none yet.
+    pub screen: String,
+    /// Size of the letters, in percent of the width of the screen.
+    pub size: f32,
+    /// For a pane of glass in front of the camera.
+    pub mirror: bool,
+}
+
+impl Default for Person {
+    fn default() -> Self {
+        Self::new(1)
+    }
+}
+
+impl Person {
+    fn new(id: u32) -> Self {
+        Self { id, name: format!("Person {id}"), screen: String::new(), size: 5.5, mirror: false }
+    }
+}
+
+impl Settings {
+    /// Puts right what a file may hold: nobody at all, too many, or two with the same number.
+    pub fn tidy(&mut self) {
+        self.people.truncate(MOST);
+        if self.people.is_empty() {
+            self.people = Self::default().people;
+        }
+        for i in 1..self.people.len() {
+            if self.people[..i].iter().any(|p| p.id == self.people[i].id) {
+                self.people[i].id = self.free_id();
+            }
+        }
+    }
+
+    fn free_id(&self) -> u32 {
+        (1..).find(|id| self.people.iter().all(|p| p.id != *id)).unwrap_or_default()
+    }
+
+    /// Returns their place in the list.
+    pub fn add(&mut self) -> Option<usize> {
+        if self.people.len() >= MOST {
+            return None;
+        }
+        self.people.push(Person::new(self.free_id()));
+        Some(self.people.len() - 1)
+    }
+
+    /// Gives someone a screen. A monitor shows one script, so whoever had it loses it.
+    pub fn seat(&mut self, who: usize, screen: &str) {
+        for (i, person) in self.people.iter_mut().enumerate() {
+            if i == who {
+                screen.clone_into(&mut person.screen);
+            } else if person.screen == screen && screen != WEB && screen != WINDOW {
+                person.screen.clear();
+            }
+        }
     }
 }
 
@@ -76,75 +142,77 @@ impl Scroll {
     }
 }
 
-/// What every screen shows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Line {
+    pub words: String,
+    /// Someone else reads it.
+    pub other: bool,
+}
+
+/// What the screen of one person shows.
 #[derive(Debug, Clone, Default)]
 pub struct Board {
-    pub lines: Arc<Vec<String>>,
+    pub lines: Arc<Vec<Line>>,
     pub scroll: Scroll,
     pub size: f32,
     pub mirror: bool,
     pub on_air: bool,
     /// Rises with every change.
     pub version: u64,
-    /// Its window was closed.
-    closed: bool,
-    /// Name of the screen, while the test picture is on it.
-    test: Option<String>,
+    /// Name of the person, while the test picture is on it.
+    pub test: Option<String>,
 }
 
 impl Board {
-    pub fn testing(&self) -> bool {
-        self.test.is_some()
-    }
-
     #[cfg(test)]
-    pub fn load(&mut self, lines: Vec<String>, rate: f64) {
+    pub fn load(&mut self, lines: Vec<Line>, rate: f64) {
         self.scroll.end = lines.len().saturating_sub(1) as f64;
         self.scroll.rate = rate;
         self.lines = Arc::new(lines);
         self.version += 1;
     }
 
-    pub fn set_test(&mut self, screen: Option<String>) {
-        self.test = screen;
+    pub fn move_to(&mut self, line: f64, run: bool) {
+        self.scroll.set(line, run);
         self.version += 1;
     }
 
-    pub fn play(&mut self, run: bool) {
-        // At the end it begins again.
-        let at = if run && self.scroll.now() >= self.scroll.end { 0.0 } else { self.scroll.now() };
-        self.scroll.set(at, run);
-        self.version += 1;
-    }
-
-    pub fn step(&mut self, lines: f64) {
-        self.scroll.set((self.scroll.now() + lines).round(), self.scroll.running());
-        self.version += 1;
-    }
-
-    /// The same keys here and in the main window. Page keys are what remote controls for slides send.
-    pub fn keys(&mut self, ctx: &Context) {
-        let pressed = |key| ctx.input(|i| i.key_pressed(key));
-        if pressed(Key::Space) {
-            self.play(!self.scroll.running());
-        }
-        for (key, lines) in [(Key::ArrowUp, -1.0), (Key::ArrowDown, 1.0), (Key::PageUp, -4.0), (Key::PageDown, 4.0)] {
-            if pressed(key) {
-                self.step(lines);
-            }
-        }
-        if pressed(Key::Home) {
-            self.scroll.set(0.0, false);
+    fn set_test(&mut self, test: Option<String>) {
+        if self.test != test {
+            self.test = test;
             self.version += 1;
         }
     }
 }
 
+/// What a key asks for, on whichever screen it was pressed. It counts for everyone.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Wish {
+    Turn,
+    Step(f64),
+    Start,
+    /// The window of the person with this number was closed.
+    Close(u32),
+}
+
+/// The same keys on every screen. Page keys are what remote controls for slides send.
+fn wishes(ctx: &Context) -> Vec<Wish> {
+    let keys = [
+        (Key::Space, Wish::Turn),
+        (Key::ArrowUp, Wish::Step(-1.0)),
+        (Key::ArrowDown, Wish::Step(1.0)),
+        (Key::PageUp, Wish::Step(-4.0)),
+        (Key::PageDown, Wish::Step(4.0)),
+        (Key::Home, Wish::Start),
+    ];
+    ctx.input(|i| keys.into_iter().filter(|(key, _)| i.key_pressed(*key)).map(|(_, wish)| wish).collect())
+}
+
 pub type Shared = Arc<Mutex<Board>>;
 type Photo = Box<dyn FnOnce(&Context) + Send>;
 
-pub fn lock(board: &Shared) -> MutexGuard<'_, Board> {
-    board.lock().unwrap_or_else(PoisonError::into_inner)
+pub fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// A monitor, or a TV that the system uses as one.
@@ -157,16 +225,39 @@ pub struct Screen {
     pub here: bool,
 }
 
+/// The running side of a person's teleprompter.
 #[derive(Default)]
-pub struct Prompter {
+pub struct Seat {
+    id: u32,
     pub board: Shared,
-    pub on: bool,
-    pub screens: Vec<Screen>,
-    looked: Option<Instant>,
+    /// Its window was closed. The others go on.
+    pub closed: bool,
     /// For other devices, while they are what is chosen.
     pub web: Option<Result<Server, String>>,
-    made_of: Option<(String, Settings)>,
-    /// Takes a picture of it, once.
+    made_of: Option<(Reading, f32, f32)>,
+}
+
+/// What someone reads, and whose names in it mean that somebody else does.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reading {
+    pub script: String,
+    pub me: String,
+    pub all: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct Prompter {
+    pub on: bool,
+    /// In the order of the people in the settings.
+    pub seats: Vec<Seat>,
+    pub screens: Vec<Screen>,
+    /// Every screen tells whose it is.
+    pub names: bool,
+    /// Only the screen of the person with this number, which is being connected.
+    pub trying: Option<u32>,
+    looked: Option<Instant>,
+    wishes: Arc<Mutex<Vec<Wish>>>,
+    /// Takes a picture of the first one, once.
     pub photo: Arc<Mutex<Option<Photo>>>,
 }
 
@@ -182,91 +273,186 @@ impl Prompter {
         }
     }
 
-    pub fn chosen(&self, settings: &Settings) -> Option<&Screen> {
-        self.screens.iter().find(|s| s.name == settings.screen)
+    pub fn chosen(&self, person: &Person) -> Option<&Screen> {
+        self.screens.iter().find(|s| s.name == person.screen)
     }
 
-    /// Brings the script and the settings to the screens.
-    pub fn update(&mut self, ctx: &Context, script: &str, settings: &Settings, on_air: bool) {
-        if !self.on || settings.screen != WEB {
-            self.web = None;
-        } else if self.web.is_none() {
-            self.web = Some(Server::start(self.board.clone()).map_err(|e| format!("{e:#}")));
+    /// The first one that shows something sets the time for all.
+    fn leader(&self) -> Option<Scroll> {
+        self.seats.iter().map(|s| lock(&s.board).scroll).find(|s| s.end > 0.0)
+    }
+
+    pub fn running(&self) -> bool {
+        self.on && self.seats.iter().any(|s| lock(&s.board).scroll.running())
+    }
+
+    /// Until everyone is through, in seconds.
+    pub fn left(&self) -> f64 {
+        self.seats.iter().map(|s| lock(&s.board).scroll.left()).fold(0.0, f64::max)
+    }
+
+    pub fn play(&self, run: bool) {
+        // At the end it begins again.
+        let again = run && self.left() <= 0.0;
+        for seat in &self.seats {
+            let mut board = lock(&seat.board);
+            let at = if again { 0.0 } else { board.scroll.now() };
+            board.move_to(at, run);
         }
+    }
+
+    /// Moves everyone by the time that so many lines take the first one.
+    pub fn step(&self, lines: f64) {
+        let Some(first) = self.leader().filter(|f| f.rate > 0.0) else { return };
+        let seconds = ((first.now() + lines).round().clamp(0.0, first.end) - first.now()) / first.rate;
+        for seat in &self.seats {
+            let mut board = lock(&seat.board);
+            let (at, run) = (board.scroll.now() + seconds * board.scroll.rate, board.scroll.since.is_some());
+            board.move_to(at, run);
+        }
+    }
+
+    pub fn keys(&self, ctx: &Context) {
+        lock(&self.wishes).extend(wishes(ctx));
+    }
+
+    /// Brings the scripts and the settings to the screens.
+    pub fn update(&mut self, ctx: &Context, settings: &Settings, readings: Vec<Reading>, on_air: bool) {
         if !self.on {
+            self.seats.clear();
+            self.names = false;
+            lock(&self.wishes).clear();
             return;
         }
-        let mut board = lock(&self.board);
-        if std::mem::take(&mut board.closed) {
-            board.play(false);
-            drop(board);
-            self.on = false;
-            return;
+        // People come and go; whoever stays keeps their place.
+        let mut old = std::mem::take(&mut self.seats);
+        for person in &settings.people {
+            let at = old.iter().position(|s| s.id == person.id);
+            self.seats.push(at.map(|i| old.swap_remove(i)).unwrap_or_else(|| Seat { id: person.id, ..Seat::default() }));
         }
-        let mut changed = board.on_air != on_air;
-        board.on_air = on_air;
-        if self.made_of.as_ref().is_none_or(|(s, k)| s != script || k != settings) {
-            let (part, run) = (board.scroll.now() / board.scroll.end.max(1.0), board.scroll.running());
-            if self.made_of.as_ref().is_none_or(|(s, k)| s != script || k.size != settings.size) {
-                board.lines = Arc::new(wrap(ctx, script, settings.size));
+        let asked = std::mem::take(&mut *lock(&self.wishes));
+        for wish in asked {
+            match wish {
+                Wish::Turn => self.play(!self.running()),
+                Wish::Step(lines) => self.step(lines),
+                Wish::Start => self.seats.iter().for_each(|s| lock(&s.board).move_to(0.0, false)),
+                Wish::Close(id) => self.seats.iter_mut().filter(|s| s.id == id).for_each(|s| s.closed = true),
             }
-            let words = script.split_whitespace().count().max(1) as f64;
-            board.scroll.end = board.lines.len().saturating_sub(1) as f64;
-            board.scroll.rate = f64::from(settings.speed) / 60.0 * board.lines.len() as f64 / words;
-            let at = part * board.scroll.end;
-            board.scroll.set(at, run);
-            (board.size, board.mirror) = (settings.size, settings.mirror);
-            self.made_of = Some((script.to_owned(), settings.clone()));
-            changed = true;
         }
-        if changed {
-            board.version += 1;
+        if self.seats.iter().zip(&settings.people).all(|(s, p)| s.closed || p.screen.is_empty())
+            && self.seats.iter().any(|s| s.closed)
+        {
+            self.on = false;
+            self.seats.clear();
+            return;
+        }
+        let leader = self.leader();
+        for ((seat, person), reading) in self.seats.iter_mut().zip(&settings.people).zip(readings) {
+            if person.screen != WEB {
+                seat.web = None;
+            } else if seat.web.is_none() {
+                seat.web = Some(Server::start(seat.board.clone()).map_err(|e| format!("{e:#}")));
+            }
+            let mut board = lock(&seat.board);
+            let test = if self.names { true } else { self.trying == Some(person.id) };
+            board.set_test(test.then(|| person.name.clone()));
+            let before = (board.on_air, board.mirror);
+            (board.on_air, board.mirror) = (on_air, person.mirror);
+            if before != (board.on_air, board.mirror) {
+                board.version += 1;
+            }
+            let now = (reading, person.size, settings.speed);
+            if seat.made_of.as_ref() == Some(&now) {
+                continue;
+            }
+            let (reading, size, speed) = &now;
+            // Where it was in the text; who joins later goes to where the others are.
+            let (mut part, mut run) = (board.scroll.now() / board.scroll.end.max(1.0), board.scroll.since.is_some());
+            let joins = seat.made_of.is_none();
+            if seat.made_of.as_ref().is_none_or(|(r, s, _)| r != reading || s != size) {
+                board.lines = Arc::new(wrap(ctx, reading, *size));
+            }
+            let words = reading.script.split_whitespace().count().max(1) as f64;
+            board.scroll.end = board.lines.len().saturating_sub(1) as f64;
+            board.scroll.rate = f64::from(*speed) / 60.0 * board.scroll.end / words;
+            if joins && let Some(first) = leader.filter(|f| f.rate > 0.0) {
+                let seconds = first.now() / first.rate;
+                part = seconds * board.scroll.rate / board.scroll.end.max(1.0);
+                run = first.since.is_some();
+            }
+            let at = part * board.scroll.end;
+            board.size = *size;
+            board.move_to(at, run);
+            seat.made_of = Some(now);
         }
     }
 
-    /// Opens its window, or fills the chosen screen. Has to be called for every picture of the main window.
+    /// Opens the windows, or fills the chosen screens. Has to be called for every picture of the main window.
     pub fn show(&self, ctx: &Context, settings: &Settings) {
         if !self.on || ctx.embed_viewports() {
             return;
         }
-        let look = ViewportBuilder::default().with_title("Teleprompter").with_active(false);
-        let (id, look) = match self.chosen(settings) {
-            Some(screen) => ("prompter screen", look.with_monitor(screen.index).with_decorations(false)),
-            None if settings.screen.is_empty() => ("prompter window", look.with_inner_size([960.0, 540.0])),
-            // It opens as soon as the screen is there.
-            None => return,
-        };
-        let (board, photo) = (self.board.clone(), self.photo.clone());
-        let id = ViewportId::from_hash_of(id);
-        ctx.show_viewport_deferred(id, look, move |ui, _| {
-            let ctx = ui.ctx().clone();
-            let mut now = lock(&board);
-            now.keys(&ctx);
-            if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(Key::Escape)) {
-                now.closed = true;
-                ctx.request_repaint_of(ViewportId::ROOT);
-            }
-            let copy = now.clone();
-            drop(now);
-            paint(ui, ui.max_rect(), &copy);
-            if let Some(take) = photo.lock().unwrap_or_else(PoisonError::into_inner).take() {
-                take(&ctx);
-            }
-            if copy.scroll.running() {
-                ctx.request_repaint();
-            } else {
-                ctx.request_repaint_after(std::time::Duration::from_millis(100));
-            }
-        });
+        for (seat, person) in self.seats.iter().zip(&settings.people).filter(|(s, _)| !s.closed) {
+            let title = format!("Teleprompter: {}", person.name);
+            let look = ViewportBuilder::default().with_title(title).with_active(false);
+            let look = match self.chosen(person) {
+                Some(screen) => look.with_monitor(screen.index).with_decorations(false),
+                None if person.screen == WINDOW => look.with_inner_size([960.0, 540.0]),
+                // It opens as soon as the screen is there.
+                None => continue,
+            };
+            let (board, photo, wished, number) = (seat.board.clone(), self.photo.clone(), self.wishes.clone(), seat.id);
+            let id = ViewportId::from_hash_of(("prompter", seat.id, &person.screen));
+            ctx.show_viewport_deferred(id, look, move |ui, _| {
+                let ctx = ui.ctx().clone();
+                let mut asked = wishes(&ctx);
+                if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(Key::Escape)) {
+                    asked.push(Wish::Close(number));
+                }
+                if !asked.is_empty() {
+                    lock(&wished).extend(asked);
+                    ctx.request_repaint_of(ViewportId::ROOT);
+                }
+                let copy = lock(&board).clone();
+                paint(ui, ui.max_rect(), &copy);
+                if let Some(take) = lock(&photo).take() {
+                    take(&ctx);
+                }
+                if copy.scroll.running() {
+                    ctx.request_repaint();
+                } else {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                }
+            });
+        }
     }
 }
 
-/// Breaks the script into the lines that every screen shows, whatever its shape.
-fn wrap(ctx: &Context, script: &str, size: f32) -> Vec<String> {
+/// Whose turn a paragraph begins, as in "Person 2: Good evening". "Everyone:" gives it back to all.
+fn speaker<'a>(paragraph: &str, all: &'a [String]) -> Option<Option<&'a str>> {
+    let name = paragraph.split_once(':')?.0.trim();
+    if ["everyone", "all"].iter().any(|w| name.eq_ignore_ascii_case(w)) {
+        return Some(None);
+    }
+    all.iter().find(|n| n.trim().to_lowercase() == name.to_lowercase() && !name.is_empty()).map(|n| Some(n.as_str()))
+}
+
+/// Breaks the script into the lines that every screen of this person shows, whatever its shape.
+fn wrap(ctx: &Context, reading: &Reading, size: f32) -> Vec<Line> {
     const LETTERS: f32 = 20.0;
     let width = (1.0 - 2.0 * EDGE) / (size / 100.0) * LETTERS;
-    let galley = ctx.fonts_mut(|f| f.layout(script.trim().to_owned(), theme::heavy(LETTERS), Color32::WHITE, width));
-    galley.rows.iter().map(|row| row.glyphs.iter().map(|g| g.chr).collect::<String>().trim().to_owned()).collect()
+    let mut turn = None;
+    let mut lines = Vec::new();
+    for paragraph in reading.script.trim().lines() {
+        turn = speaker(paragraph, &reading.all).unwrap_or(turn);
+        let other = turn.is_some_and(|t| t != reading.me);
+        let galley = ctx.fonts_mut(|f| f.layout(paragraph.to_owned(), theme::heavy(LETTERS), Color32::WHITE, width));
+        lines.extend(galley.rows.iter().map(|row| {
+            let words = row.glyphs.iter().map(|g| g.chr).collect::<String>().trim().to_owned();
+            Line { words, other }
+        }));
+    }
+    lines
 }
 
 /// The script as one sees it on every screen.
@@ -283,7 +469,7 @@ pub fn paint(ui: &Ui, area: Rect, board: &Board) {
         };
         words(-letters * 1.3, "Your script will be here", letters, Color32::WHITE);
         words(0.0, "in letters of this size", letters, Color32::WHITE);
-        words(letters * 1.9, name, area.width() * 0.025, GOLD);
+        words(letters * 1.9, name, letters * 1.1, GOLD);
         return;
     }
     let tall = letters * LEADING;
@@ -291,14 +477,18 @@ pub fn paint(ui: &Ui, area: Rect, board: &Board) {
     let at = board.scroll.now();
     let mut shapes = Vec::new();
     ctx.fonts_mut(|fonts| {
-        for (i, words) in board.lines.iter().enumerate() {
+        for (i, text) in board.lines.iter().enumerate() {
             let y = line + (i as f64 - at) as f32 * tall;
-            if y < area.top() - tall || y > area.bottom() + tall || words.is_empty() {
+            if y < area.top() - tall || y > area.bottom() + tall || text.words.is_empty() {
                 continue;
             }
-            let color = if (i as f64) < at - 0.6 { Color32::from_gray(110) } else { Color32::WHITE };
+            let color = match (i as f64) < at - 0.6 {
+                true => Color32::from_gray(if text.other { 80 } else { 110 }),
+                false if text.other => Color32::from_gray(OTHER),
+                false => Color32::WHITE,
+            };
             let place = pos2(area.left() + area.width() * EDGE, y);
-            shapes.push(Shape::text(fonts, place, Align2::LEFT_CENTER, words, theme::heavy(letters), color));
+            shapes.push(Shape::text(fonts, place, Align2::LEFT_CENTER, &text.words, theme::heavy(letters), color));
         }
         let small = FontId::proportional((area.width() * 0.018).max(11.0));
         let corner = area.right_bottom() - vec2(area.width() * 0.02, area.width() * 0.015);
@@ -370,21 +560,70 @@ fn name(monitor: &winit::monitor::MonitorHandle) -> Option<String> {
 mod tests {
     use super::*;
 
+    fn seat(id: u32, end: f64, rate: f64) -> Seat {
+        let scroll = Scroll { end, rate, ..Scroll::default() };
+        Seat { id, board: Arc::new(Mutex::new(Board { scroll, ..Board::default() })), ..Seat::default() }
+    }
+
     #[test]
-    fn it_rolls_with_the_clock() {
-        let mut board = Board { scroll: Scroll { end: 10.0, rate: 50.0, ..Scroll::default() }, ..Board::default() };
-        assert!(!board.scroll.running());
-        board.play(true);
+    fn they_roll_with_the_clock_and_together() {
+        // The second has letters twice as large, so twice as many lines.
+        let all = Prompter { on: true, seats: vec![seat(1, 10.0, 50.0), seat(2, 20.0, 100.0)], ..Prompter::default() };
+        let at = || all.seats.iter().map(|s| lock(&s.board).scroll.now()).collect::<Vec<_>>();
+        assert!(!all.running());
+        all.play(true);
         std::thread::sleep(std::time::Duration::from_millis(60));
-        let at = board.scroll.now();
-        assert!((3.0..10.0).contains(&at) || at == 10.0, "{at}");
+        assert!(at()[0] >= 3.0, "{:?}", at());
         std::thread::sleep(std::time::Duration::from_millis(200));
-        assert_eq!((board.scroll.now(), board.scroll.running()), (10.0, false));
+        assert_eq!((at(), all.running()), (vec![10.0, 20.0], false));
         // Once more from the start, and back never leaves the script.
-        board.play(true);
-        assert!(board.scroll.now() < 5.0);
-        board.play(false);
-        board.step(-20.0);
-        assert_eq!(board.scroll.now(), 0.0);
+        all.play(true);
+        assert!(at()[0] < 5.0);
+        all.play(false);
+        all.step(-20.0);
+        assert!(at()[0] == 0.0 && at()[1] < 1.0, "{:?}", at());
+        all.seats.iter().for_each(|s| lock(&s.board).move_to(0.0, false));
+        all.step(4.0);
+        assert_eq!(at(), [4.0, 8.0]);
+    }
+
+    #[test]
+    fn everyone_finds_their_own_part() {
+        let ctx = Context::default();
+        theme::apply(&ctx);
+        ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        let all = vec!["Dave".to_owned(), "Person 2".to_owned()];
+        let script = "Welcome.\nperson 2: Hi there.\nGlad to be here.\nDave: Three things: one.\nEveryone: Bye!".to_owned();
+        let others = |me: &str| -> Vec<bool> {
+            wrap(&ctx, &Reading { script: script.clone(), me: me.into(), all: all.clone() }, 3.0)
+                .iter()
+                .map(|l| l.other)
+                .collect()
+        };
+        assert_eq!(others("Dave"), [false, true, true, false, false]);
+        assert_eq!(others("Person 2"), [false, false, false, true, false]);
+    }
+
+    #[test]
+    fn a_monitor_belongs_to_one_person() {
+        let mut settings = Settings::default();
+        while settings.add().is_some() {}
+        assert_eq!(settings.people.len(), MOST);
+        settings.seat(0, "TV");
+        settings.seat(1, "TV");
+        settings.seat(2, WEB);
+        settings.seat(3, WEB);
+        let screens: Vec<&str> = settings.people.iter().map(|p| p.screen.as_str()).take(4).collect();
+        assert_eq!(screens, ["", "TV", WEB, WEB]);
+        // Who comes after somebody left gets the free number, and a damaged file is put right.
+        settings.people.remove(1);
+        let new = settings.add().unwrap();
+        assert_eq!(settings.people[new].id, 2);
+        settings.people[3].id = 1;
+        settings.tidy();
+        let mut ids: Vec<u32> = settings.people.iter().map(|p| p.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), MOST);
     }
 }

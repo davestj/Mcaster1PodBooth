@@ -20,6 +20,8 @@ enum Way {
 }
 
 pub struct Wizard {
+    /// Whose screen it is, by their place in the list.
+    who: usize,
     way: Option<Way>,
     finder: Option<Finder>,
     /// The TV that was picked in the list.
@@ -33,14 +35,15 @@ pub struct Wizard {
 }
 
 impl Wizard {
-    pub fn new(state: &State) -> Self {
+    pub fn new(state: &State, who: usize) -> Self {
         Self {
+            who,
             way: None,
             finder: None,
             tv: None,
             known: others(state).into_iter().map(|s| s.name).collect(),
             trying: None,
-            before: (state.prompter.on, state.settings.prompter.screen.clone()),
+            before: (state.prompter.on, screen_of(state, who)),
         }
     }
 
@@ -54,9 +57,7 @@ impl Wizard {
 
     fn open_page(&mut self, state: &mut State) {
         self.way = Some(Way::Browser);
-        prompter::lock(&state.prompter.board).set_test(Some(prompter::WEB.to_owned()));
-        state.settings.prompter.screen = prompter::WEB.to_owned();
-        state.prompter.on = true;
+        self.put(state, prompter::WEB);
     }
 
     /// Returns false when it is over.
@@ -92,32 +93,61 @@ impl Wizard {
             self.back(state);
         }
         if !open {
-            prompter::lock(&state.prompter.board).set_test(None);
+            state.prompter.trying = None;
         }
         open
     }
 
-    fn try_out(&mut self, state: &mut State, name: String) {
-        prompter::lock(&state.prompter.board).set_test(Some(name.clone()));
-        state.settings.prompter.screen.clone_from(&name);
+    /// The screen is theirs, with the test picture on it.
+    fn put(&self, state: &mut State, screen: &str) {
+        state.settings.prompter.seat(self.who, screen);
+        state.prompter.trying = state.settings.prompter.people.get(self.who).map(|p| p.id);
         state.prompter.on = true;
+        if let Some(seat) = state.prompter.seats.get_mut(self.who) {
+            seat.closed = false;
+        }
+    }
+
+    /// Goes on with somebody who has no screen yet, or somebody new.
+    fn next(&self, ui: &mut Ui, state: &mut State) -> Option<Self> {
+        let people = &mut state.settings.prompter.people;
+        let waiting = people.iter().position(|p| p.screen.is_empty());
+        let word = waiting.map_or("Yes, and add another person".to_owned(), |i| format!("Yes, now {}", people[i].name));
+        if (waiting.is_none() && people.len() >= prompter::MOST) || !ui.button(word).clicked() {
+            return None;
+        }
+        let who = waiting.or_else(|| state.settings.prompter.add())?;
+        state.prompter.trying = None;
+        Some(Self::new(state, who))
+    }
+
+    fn try_out(&mut self, state: &mut State, name: String) {
+        self.put(state, &name);
         self.trying = Some(name);
     }
 
     /// As it was before the test picture.
     fn back(&mut self, state: &mut State) {
-        prompter::lock(&state.prompter.board).set_test(None);
-        (state.prompter.on, state.settings.prompter.screen) = self.before.clone();
+        state.prompter.trying = None;
+        state.settings.prompter.seat(self.who, &self.before.1);
+        state.prompter.on = self.before.0;
         self.known.extend(self.trying.take());
     }
 
     fn choose(&mut self, ui: &mut Ui, state: &mut State, screens: &[Screen]) -> bool {
-        heading(ui, "Connect a screen for the teleprompter");
+        let mut picked = None;
+        let people = &state.settings.prompter.people;
+        heading(ui, &format!("Connect a screen for {}", people.get(self.who).map_or("the teleprompter", |p| p.name.as_str())));
         for screen in screens {
-            let about = format!("Connected now  ·  {} x {}", screen.pixels.0, screen.pixels.1);
+            let owner = people.iter().enumerate().find(|(i, p)| *i != self.who && p.screen == screen.name);
+            let more = owner.map_or("Connected now".to_owned(), |(_, p)| format!("Connected now, for {}", p.name));
+            let about = format!("{more}  ·  {} x {}", screen.pixels.0, screen.pixels.1);
             if row(ui, &screen.name, &about, false) {
-                self.try_out(state, screen.name.clone());
+                picked = Some(screen.name.clone());
             }
+        }
+        if let Some(name) = picked {
+            self.try_out(state, name);
         }
         if row(ui, "A TV over Wi-Fi", "Samsung, LG, Sony, Apple TV and others. No cable needed.", false) {
             self.way = Some(Way::Wireless);
@@ -202,7 +232,7 @@ impl Wizard {
     fn browser(&mut self, ui: &mut Ui, state: &mut State) -> bool {
         heading(ui, "Phone, tablet or browser");
         let mut viewers = 0;
-        match &state.prompter.web {
+        match state.prompter.seats.get(self.who).and_then(|s| s.web.as_ref()) {
             Some(Ok(web)) => {
                 viewers = web.viewers();
                 step(ui, 1, "Bring the device into the same Wi-Fi network as this computer.");
@@ -238,7 +268,13 @@ impl Wizard {
             if main_button(ui, "Yes, use it", viewers > 0).clicked() {
                 return false;
             }
-            if ui.button("Back").clicked() {
+            if viewers > 0
+                && let Some(next) = self.next(ui, state)
+            {
+                *self = next;
+                return true;
+            }
+            if ui.button("Other ways").clicked() {
                 self.back(state);
                 self.way = None;
             }
@@ -258,7 +294,7 @@ impl Wizard {
             ui.label(RichText::new("Waiting for the new screen. PodBooth notices it by itself.").color(GOLD));
         });
         ui.horizontal(|ui| {
-            if ui.button("Back").clicked() {
+            if ui.button("Other ways").clicked() {
                 (self.way, self.finder, self.tv) = (None, None, None);
             }
             !ui.button("Cancel").clicked()
@@ -270,13 +306,19 @@ impl Wizard {
         heading(ui, "Do you see the test picture?");
         ui.label(RichText::new(format!("{name} is connected.")).color(GREEN));
         ui.label("It should fill the whole screen, with a gold frame that is visible on all four sides.");
-        parts::slider(ui, "Size of the letters", &mut state.settings.prompter.size, 2.5..=12.0, " %");
+        if let Some(person) = state.settings.prompter.people.get_mut(self.who) {
+            parts::slider(ui, "Size of the letters", &mut person.size, 2.5..=12.0, " %");
+        }
         dim(ui, "Go to where you will sit. You should read the words on it without effort.");
         ui.separator();
         ui.horizontal_wrapped(|ui| {
             if main_button(ui, "Yes, use this screen", true).clicked() {
                 state.tell(format!("The teleprompter is on {name}. PodBooth remembers it."), false);
                 return false;
+            }
+            if let Some(next) = self.next(ui, state) {
+                *self = next;
+                return true;
             }
             if ui.button("No, try another").clicked() {
                 self.back(state);
@@ -286,6 +328,10 @@ impl Wizard {
         })
         .inner
     }
+}
+
+fn screen_of(state: &State, who: usize) -> String {
+    state.settings.prompter.people.get(who).map(|p| p.screen.clone()).unwrap_or_default()
 }
 
 /// Every screen but the one with this window.

@@ -216,76 +216,130 @@ fn library(ui: &mut Ui, state: &mut State) {
     });
 }
 
-/// Shows the script on another screen, and rolls it.
+/// Shows the script on other screens, one for each person, and rolls it.
 fn teleprompter(ui: &mut Ui, state: &mut State) {
-    let mut connect = false;
-    let words = state.episode().map_or(0, |e| e.info.script.split_whitespace().count());
-    let settings = &mut state.settings.prompter;
-    let prompter = &mut state.prompter;
+    let words = state.readings().iter().any(|r| !r.script.trim().is_empty());
+    let (settings, prompter) = (&mut state.settings.prompter, &mut state.prompter);
     ui.separator();
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut prompter.on, "Teleprompter").on_hover_text("Shows the script of the episode, which you write in Plan");
-        let shown = if settings.screen.is_empty() { "In a window" } else { &settings.screen };
-        let combo = ComboBox::from_id_salt("screen").width(200.0).selected_text(shown.to_owned()).show_ui(ui, |ui| {
-            ui.selectable_value(&mut settings.screen, String::new(), "In a window");
-            ui.selectable_value(&mut settings.screen, prompter::WEB.to_owned(), prompter::WEB);
-            for s in &prompter.screens {
-                let here = if s.here { "  ·  this one" } else { "" };
-                let about = format!("{}  ·  {} x {}{here}", s.name, s.pixels.0, s.pixels.1);
-                ui.selectable_value(&mut settings.screen, s.name.clone(), about);
+        if !prompter.on {
+            return;
+        }
+        let run = prompter.running();
+        let (which, word) = if run { (Icon::Pause, "Hold the script (Space)") } else { (Icon::Play, "Roll the script (Space)") };
+        if parts::icon_button(ui, which, icons::SMALL, word, words).clicked() {
+            prompter.play(!run);
+        }
+        for (word, about, lines) in [("Back", "Four lines up (Page Up)", -4.0), ("Forward", "Four lines down (Page Down)", 4.0)] {
+            if ui.button(word).on_hover_text(about).clicked() {
+                prompter.step(lines);
             }
-        });
-        combo
-            .response
-            .widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::ComboBox, true, "Screen of the teleprompter"));
-        connect = ui.button("Connect a screen").on_hover_text("A TV over Wi-Fi, or a monitor with a cable").clicked();
-        if prompter.on {
-            let mut board = prompter::lock(&prompter.board);
-            let run = board.scroll.running();
-            let (which, word) =
-                if run { (Icon::Pause, "Hold the script (Space)") } else { (Icon::Play, "Roll the script (Space)") };
-            if parts::icon_button(ui, which, icons::SMALL, word, words > 0).clicked() {
-                board.play(!run);
-            }
-            for (word, about, lines) in
-                [("Back", "Four lines up (Page Up)", -4.0), ("Forward", "Four lines down (Page Down)", 4.0)]
-            {
-                if ui.button(word).on_hover_text(about).clicked() {
-                    board.step(lines);
-                }
-            }
-            dim(ui, format!("{} left", parts::time(board.scroll.left().ceil())));
+        }
+        dim(ui, format!("{} left", parts::time(prompter.left().ceil())));
+        parts::slider(ui, "Words in a minute", &mut settings.speed, 60.0..=240.0, "");
+        ui.checkbox(&mut settings.along, "Rolls with the recording");
+        if settings.people.len() > 1 {
+            ui.toggle_value(&mut prompter.names, "Show names").on_hover_text("Every screen tells whose it is");
         }
     });
-    if connect {
-        state.wizard = Some(crate::wizard::Wizard::new(state));
-        return;
-    }
     if !prompter.on {
         return;
     }
-    if words == 0 {
+    if !words {
         dim(ui, "This episode has no script yet. Write it in Plan.");
     }
-    if let Some(web) = &prompter.web {
-        let (text, color) = match web {
-            Ok(web) => match web.viewers() {
-                0 => (format!("Open {} there. Connect a screen shows a code to scan.", web.address), GOLD),
-                1 => ("One device shows it.".to_owned(), GREEN),
-                n => (format!("{n} devices show it."), GREEN),
-            },
-            Err(e) => (e.clone(), RED_TEXT),
-        };
-        ui.label(RichText::new(text).color(color));
-    } else if !settings.screen.is_empty() && prompter.chosen(settings).is_none() {
-        ui.label(RichText::new(format!("Waiting for {}. Connect a screen shows how.", settings.screen)).color(GOLD));
+    let (mut connect, mut leave, mut seat) = (None, None, None);
+    let taken: Vec<(String, String)> = settings.people.iter().map(|p| (p.screen.clone(), p.name.clone())).collect();
+    let several = settings.people.len() > 1;
+    for (i, person) in settings.people.iter_mut().enumerate() {
+        ui.push_id(("person", person.id), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let edit = eframe::egui::TextEdit::singleline(&mut person.name)
+                    .desired_width(100.0)
+                    .margin(vec2(7.0, 4.0))
+                    .char_limit(30);
+                let words = format!("Name of person {}", i + 1);
+                ui.add(edit).widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::TextInput, true, &words));
+                let shown = if person.screen.is_empty() { "No screen yet" } else { &person.screen };
+                let combo = ComboBox::from_id_salt("screen").width(200.0).selected_text(shown.to_owned()).show_ui(ui, |ui| {
+                    let mut choice = |ui: &mut Ui, name: &str, about: String| {
+                        if ui.selectable_label(person.screen == name, about).clicked() {
+                            seat = Some((i, name.to_owned()));
+                        }
+                    };
+                    for name in [prompter::WINDOW, prompter::WEB] {
+                        choice(ui, name, name.to_owned());
+                    }
+                    for s in &prompter.screens {
+                        let owner = taken.iter().enumerate().find(|(n, (screen, _))| *n != i && *screen == s.name);
+                        let more = match owner {
+                            Some((_, (_, who))) => format!("  ·  now {who}"),
+                            None if s.here => "  ·  this one".to_owned(),
+                            None => String::new(),
+                        };
+                        choice(ui, &s.name, format!("{}  ·  {} x {}{more}", s.name, s.pixels.0, s.pixels.1));
+                    }
+                });
+                let words = format!("Screen of {}", person.name);
+                combo.response.widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::ComboBox, true, &words));
+                let words = format!("Connect a screen for {}", person.name);
+                let button = ui.button("Connect").on_hover_text("A TV over Wi-Fi, a monitor with a cable, a phone or a tablet");
+                button.widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::Button, true, &words));
+                if button.clicked() {
+                    connect = Some(i);
+                }
+                let value =
+                    eframe::egui::DragValue::new(&mut person.size).range(2.5..=12.0).speed(0.05).max_decimals(1).suffix(" %");
+                let size = ui.add(value).on_hover_text("Size of the letters. Drag it, or click to type.");
+                let words = format!("Size of the letters for {}", person.name);
+                size.widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::SpinButton, true, &words));
+                ui.checkbox(&mut person.mirror, "Mirror").on_hover_text("For a pane of glass in front of the camera");
+                if several {
+                    let button = ui.button("X").on_hover_text("This person needs no teleprompter");
+                    let words = format!("Remove {}", person.name);
+                    button.widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::Button, true, &words));
+                    if button.clicked() {
+                        leave = Some(i);
+                    }
+                }
+                let Some(at) = prompter.seats.get(i) else { return };
+                let (text, color) = match &at.web {
+                    _ if at.closed => ("Closed".to_owned(), DIM),
+                    Some(Ok(web)) if web.viewers() == 0 => ("Not opened yet: Connect shows the code".to_owned(), GOLD),
+                    Some(Ok(web)) if web.viewers() == 1 => ("On one device".to_owned(), GREEN),
+                    Some(Ok(web)) => (format!("On {} devices", web.viewers()), GREEN),
+                    Some(Err(e)) => (e.clone(), RED_TEXT),
+                    None if person.screen.is_empty() => ("Choose a screen, or press Connect".to_owned(), GOLD),
+                    None if person.screen == prompter::WINDOW => (String::new(), DIM),
+                    None if prompter.chosen(person).is_some() => ("Connected".to_owned(), GREEN),
+                    None => ("Waiting for this screen".to_owned(), GOLD),
+                };
+                if at.closed && ui.button("Show again").clicked() {
+                    seat = Some((i, person.screen.clone()));
+                }
+                ui.label(RichText::new(text).color(color));
+            });
+        });
     }
-    ui.horizontal_wrapped(|ui| {
-        parts::slider(ui, "Words in a minute", &mut settings.speed, 60.0..=240.0, "");
-        parts::slider(ui, "Size of the letters", &mut settings.size, 2.5..=12.0, " %");
-        ui.checkbox(&mut settings.along, "Rolls with the recording");
-        ui.checkbox(&mut settings.mirror, "Mirror").on_hover_text("For a pane of glass in front of the camera");
-    });
+    if let Some((i, screen)) = seat {
+        settings.seat(i, &screen);
+        if let Some(at) = prompter.seats.get_mut(i) {
+            at.closed = false;
+        }
+    }
+    if let Some(i) = leave {
+        settings.people.remove(i);
+        if i < prompter.seats.len() {
+            prompter.seats.remove(i);
+        }
+    }
+    if settings.people.len() < prompter::MOST && ui.button("Add a person").clicked() {
+        settings.add();
+    }
+    if let Some(i) = connect {
+        state.wizard = Some(crate::wizard::Wizard::new(state, i));
+    }
 }
 
 /// Sounds to play while recording.
@@ -361,7 +415,7 @@ fn episodes(ui: &mut Ui, state: &mut State) {
         ui.separator();
         let changed = field(ui, "Title", "", &mut episode.info.title).changed()
             | parts::lines(ui, "Notes for listeners", 5, &mut episode.info.notes).changed()
-            | parts::lines(ui, "Script for the teleprompter", 6, &mut episode.info.script).changed();
+            | scripts(ui, &state.settings.prompter.people, &mut episode.info);
         if changed {
             state.touch();
         }
@@ -369,6 +423,35 @@ fn episodes(ui: &mut Ui, state: &mut State) {
             state.room = Room::Record;
         }
     });
+}
+
+/// The script for everyone, and below it those that only one person reads.
+fn scripts(ui: &mut Ui, people: &[prompter::Person], info: &mut podbooth_core::EpisodeInfo) -> bool {
+    let mut changed = parts::lines(ui, "Script for the teleprompter", 6, &mut info.script).changed();
+    if people.len() < 2 {
+        return changed;
+    }
+    let example = people.get(1).map_or("Person 2", |p| p.name.as_str());
+    dim(
+        ui,
+        format!("Begin a paragraph with a name, as in \"{example}: Good evening\", and it stands out on that person's screen."),
+    );
+    ui.collapsing("Scripts for one person", |ui| {
+        dim(ui, "Who has a script here reads it instead of the one above.");
+        for person in people {
+            let key = person.id.to_string();
+            let mut text = info.scripts.get(&key).cloned().unwrap_or_default();
+            if parts::lines(ui, &format!("Only for {}", person.name), 3, &mut text).changed() {
+                if text.is_empty() {
+                    info.scripts.remove(&key)
+                } else {
+                    info.scripts.insert(key, text)
+                };
+                changed = true;
+            }
+        }
+    });
+    changed
 }
 
 /// The booth and the microphones below or beside it.

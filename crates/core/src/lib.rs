@@ -3,6 +3,7 @@
 //! and backed up without this program.
 #![forbid(unsafe_code)]
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -83,6 +84,9 @@ pub struct EpisodeInfo {
     /// For the teleprompter. Listeners never see it.
     #[serde(default)]
     pub script: String,
+    /// For who has a script of their own, by their number.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub scripts: BTreeMap<String, String>,
     pub created: ZonedDateTime,
     #[serde(default)]
     pub takes: Vec<Take>,
@@ -326,6 +330,7 @@ impl Show {
             number,
             notes: String::new(),
             script: String::new(),
+            scripts: BTreeMap::new(),
             created,
             takes: Vec::new(),
             bare: false,

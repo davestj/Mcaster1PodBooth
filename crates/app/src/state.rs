@@ -14,7 +14,7 @@ use podbooth_publish::{Secret, Server, Trust};
 use serde::{Deserialize, Serialize};
 
 use crate::cover::Cover;
-use crate::prompter::{self, Prompter};
+use crate::prompter::{self, Prompter, Reading};
 use crate::wizard::Wizard;
 use crate::work::{self, Job, Sent, Shipment};
 
@@ -230,7 +230,7 @@ impl State {
     pub fn new(folder: PathBuf) -> Self {
         let mut problem = None;
         let file = folder.join("settings.toml");
-        let settings: Settings = if file.exists() {
+        let mut settings: Settings = if file.exists() {
             load(&file).unwrap_or_else(|e| {
                 problem = Some(format!("{e:#}"));
                 Settings::default()
@@ -238,6 +238,7 @@ impl State {
         } else {
             Settings::default()
         };
+        settings.prompter.tidy();
         let mut state = Self {
             saved: settings.clone(),
             settings,
@@ -650,10 +651,23 @@ impl State {
         }
     }
 
+    /// What each person reads: a script of their own, or the one for everyone.
+    pub fn readings(&self) -> Vec<Reading> {
+        let info = self.episode().map(|e| &e.info);
+        let people = &self.settings.prompter.people;
+        let all: Vec<String> = people.iter().map(|p| p.name.clone()).collect();
+        let read = |p: &prompter::Person| {
+            let own = info.and_then(|i| i.scripts.get(&p.id.to_string())).filter(|s| !s.trim().is_empty());
+            let script = own.or(info.map(|i| &i.script)).cloned().unwrap_or_default();
+            Reading { script, me: p.name.clone(), all: all.clone() }
+        };
+        people.iter().map(read).collect()
+    }
+
     /// The teleprompter goes along with the recording.
     fn roll(&self, run: bool) {
         if self.prompter.on && self.settings.prompter.along {
-            prompter::lock(&self.prompter.board).play(run);
+            self.prompter.play(run);
         }
     }
 
@@ -1153,7 +1167,7 @@ impl State {
             || self.importing.is_some()
             || !self.shots.is_empty()
             || self.wizard.is_some()
-            || (self.prompter.on && prompter::lock(&self.prompter.board).scroll.running())
+            || self.prompter.running()
     }
 
     /// Loudness for the booth, 0 to 1.

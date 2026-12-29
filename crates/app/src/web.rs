@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 
-use crate::prompter::{Board, EDGE, LEADING, READING, Shared, lock};
+use crate::prompter::{Board, EDGE, LEADING, Line, OTHER, READING, Shared, lock};
 
 /// More than anyone puts up, and few enough to do no harm.
 const MOST: usize = 12;
@@ -125,13 +125,13 @@ html,body{margin:0;height:100%;background:#000;color:#fff;overflow:hidden;font-f
 font-weight:700}#all{position:fixed;top:0;left:0;right:0;bottom:0;overflow:hidden}.s{position:absolute;left:0;top:0;white-space:pre;\
 will-change:transform}#here{position:absolute;left:1vw;border:solid transparent;border-width:1.6vw 0 1.6vw 2.2vw;\
 border-left-color:#ffc42e;margin-top:-1.6vw}#air{position:absolute;right:1.6vw;top:1.6vw;width:1.8vw;height:1.8vw;border-radius:50%;\
-background:#ef4444;display:none}#test{position:absolute;top:0;left:0;right:0;bottom:0;border:.8vw solid #ffc42e;background:#000;\
-display:none;text-align:center;padding-top:30vh;line-height:1.3}</style></head><body><div id=\"all\"><div id=\"here\"></div>\
-<div id=\"air\"></div><div id=\"test\">Your script will be here<br>in letters of this size</div>";
+background:#ef4444;display:none}.t{position:fixed;top:0;left:0;right:0;bottom:0;border:.8vw solid #ffc42e;background:#000;\
+display:none;text-align:center;padding-top:25vh;line-height:1.3}b{display:block;color:#ffc42e;margin-top:3vh}</style></head><body><div id=\"all\"><div id=\"here\"></div>\
+<div id=\"air\"></div>";
 
 fn follow(stream: &mut TcpStream, board: &Shared, stop: &AtomicBool) -> std::io::Result<()> {
     let (mut version, mut pages) = (None, 0_u32);
-    let mut lines: Option<(Arc<Vec<String>>, f32)> = None;
+    let mut lines: Option<(Arc<Vec<Line>>, f32)> = None;
     let mut wrote = Instant::now();
     while !stop.load(Ordering::Relaxed) {
         let now = lock(board).clone();
@@ -173,25 +173,33 @@ fn script(board: &Board, page: u32) -> String {
     let (size, tall) = (board.size, board.size * LEADING);
     let _ = write!(
         out,
-        "<style>#s{page}{{font-size:{size:.2}vw;line-height:{tall:.3}vw;padding-left:{:.1}vw;margin-top:calc({:.1}vh - {:.3}vw)}}\
-         #here{{top:{:.1}vh}}#test{{font-size:{size:.2}vw}}</style><div class=\"s\" id=\"s{page}\">",
+        "<style>i{{font-style:normal;color:rgb({OTHER},{OTHER},{OTHER})}}#s{page}{{font-size:{size:.2}vw;line-height:{tall:.3}vw;padding-left:{:.1}vw;margin-top:calc({:.1}vh - {:.3}vw)}}\
+         #here{{top:{:.1}vh}}.t{{font-size:{size:.2}vw}}</style><div class=\"s\" id=\"s{page}\">",
         EDGE * 100.0,
         READING * 100.0,
         tall / 2.0,
         READING * 100.0,
     );
     for line in board.lines.iter() {
-        for c in line.chars() {
-            match c {
-                '&' => out.push_str("&amp;"),
-                '<' => out.push_str("&lt;"),
-                '>' => out.push_str("&gt;"),
-                c => out.push(c),
-            }
+        if line.other {
+            out.push_str("<i>");
         }
-        out.push('\n');
+        escape(&line.words, &mut out);
+        out.push_str(if line.other { "</i>\n" } else { "\n" });
     }
     out + "</div>"
+}
+
+/// Text stays text, whatever is in it.
+fn escape(text: &str, out: &mut String) {
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            c => out.push(c),
+        }
+    }
 }
 
 fn place(board: &Board, page: u32, line: f64, seconds: f64) -> String {
@@ -203,8 +211,17 @@ fn look(board: &Board, page: u32) -> String {
     let shown = |on: bool| if on { "block" } else { "none" };
     let turned = if board.mirror { "scaleX(-1)" } else { "none" };
     let air = shown(board.on_air);
-    let test = shown(board.testing());
-    let rest = format!("<style>#all{{transform:{turned}}}#air{{display:{air}}}#test{{display:{test}}}</style>");
+    let mut rest = format!("<style>#all{{transform:{turned}}}#air{{display:{air}}}.t{{display:none}}</style>");
+    if let Some(name) = &board.test {
+        // The newest one is the one that shows.
+        let id = board.version;
+        let _ = write!(
+            rest,
+            "<style>#t{id}{{display:block}}</style><div class=\"t\" id=\"t{id}\">Your script will be here<br>in letters of this size<b>"
+        );
+        escape(name, &mut rest);
+        rest.push_str("</b></div>");
+    }
     rest + &place(board, page, board.scroll.now(), 0.1)
 }
 
@@ -229,7 +246,8 @@ mod tests {
         {
             let mut b = lock(&board);
             b.size = 5.0;
-            b.load(vec!["Hello <b>you</b> & me".into(), "Second".into(), "Third".into()], 1.0);
+            let line = |words: &str, other| Line { words: words.into(), other };
+            b.load(vec![line("Hello <b>you</b> & me", false), line("Second", true), line("Third", false)], 1.0);
         }
         let server = Server::start(board.clone()).unwrap();
         let address = server.address.clone();
@@ -244,10 +262,10 @@ mod tests {
         ask("/").read_to_string(&mut wrong).unwrap();
         assert!(wrong.starts_with("HTTP/1.1 404") && !wrong.contains("Hello"));
         let (mut stream, mut text) = (ask(&format!("/{name}")), String::new());
-        read_until(&mut stream, &mut text, "Hello &lt;b&gt;you&lt;/b&gt; &amp; me\nSecond\nThird\n</div>");
+        read_until(&mut stream, &mut text, "Hello &lt;b&gt;you&lt;/b&gt; &amp; me\n<i>Second</i>\nThird\n</div>");
         read_until(&mut stream, &mut text, "translateY(-0.000vw)");
         assert_eq!(server.viewers(), 1);
-        lock(&board).play(true);
+        lock(&board).move_to(0.0, true);
         // Two lines at one a second, each 6.5 vw high.
         text.clear();
         read_until(&mut stream, &mut text, "translateY(-13.000vw)");

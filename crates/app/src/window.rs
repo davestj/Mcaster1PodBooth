@@ -63,15 +63,16 @@ pub fn run(options: Options) -> Result<(), String> {
             state.room = options.room.unwrap_or_default();
             state.forced_input = options.input;
             state.record_for = options.record;
-            state.wizard = options.wizard.map(|way| Wizard::new(&state).at(&mut state, &way));
+            state.wizard = options.wizard.map(|way| Wizard::new(&state, 0).at(&mut state, &way));
             let tell_address = options.prompter.as_deref() == Some("web");
             if let Some(screen) = options.prompter {
                 state.prompter.on = true;
-                state.settings.prompter.screen = match screen.as_str() {
-                    "window" => String::new(),
+                let screen = match screen.as_str() {
+                    "window" => prompter::WINDOW.to_owned(),
                     "web" => prompter::WEB.to_owned(),
                     _ => screen,
                 };
+                state.settings.prompter.seat(0, &screen);
             }
             let mut view = View::new(&cc.egui_ctx, state)?;
             view.scene = true;
@@ -109,10 +110,12 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.view.state.prompter.look(frame.winit_window().map(|w| &**w));
         self.view.logic(ctx);
-        if self.tell_address
-            && let Some(Ok(web)) = &self.view.state.prompter.web
-        {
-            println!("The teleprompter is at {}", web.address);
+        if self.tell_address && !self.view.state.prompter.seats.is_empty() {
+            for (seat, person) in self.view.state.prompter.seats.iter().zip(&self.view.state.settings.prompter.people) {
+                if let Some(Ok(web)) = &seat.web {
+                    println!("{}: {}", person.name, web.address);
+                }
+            }
             self.tell_address = false;
         }
         if self.screenshot.is_none() {
@@ -198,9 +201,9 @@ impl View {
         self.icons.update(ctx);
         let seconds = ctx.input(|i| i.stable_dt).min(0.1);
         self.state.update(seconds);
-        let script = self.state.episode().map(|e| e.info.script.clone()).unwrap_or_default();
+        let readings = if self.state.prompter.on { self.state.readings() } else { Vec::new() };
         let on_air = self.state.recording();
-        self.state.prompter.update(ctx, &script, &self.state.settings.prompter, on_air);
+        self.state.prompter.update(ctx, &self.state.settings.prompter, readings, on_air);
         self.keys(ctx);
 
         let still = self.state.settings.still || ctx.global_style().animation_time == 0.0;
@@ -244,7 +247,7 @@ impl View {
             }
         }
         if self.state.room == Room::Record && self.state.prompter.on && ctx.memory(|m| m.focused()).is_none() {
-            prompter::lock(&self.state.prompter.board).keys(ctx);
+            self.state.prompter.keys(ctx);
         }
         if self.state.room == Room::Record && pressed(Key::R) {
             self.state.toggle_recording();

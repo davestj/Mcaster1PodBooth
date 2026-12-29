@@ -363,10 +363,10 @@ fn the_teleprompter_rolls_and_keeps_its_place() {
     state(&mut harness).touch();
     click(&mut harness, "Record");
     click(&mut harness, "Teleprompter");
-    let board = state(&mut harness).prompter.board.clone();
+    let board = state(&mut harness).prompter.seats[0].board.clone();
     let look = || crate::prompter::lock(&board).clone();
     let words: Vec<String> =
-        look().lines.iter().flat_map(|l| l.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).collect();
+        look().lines.iter().flat_map(|l| l.words.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).collect();
     assert_eq!(words, script.split_whitespace().collect::<Vec<_>>(), "every word is shown");
     // 280 words at 130 in a minute, but for the last line.
     let left = look().scroll.left();
@@ -381,18 +381,18 @@ fn the_teleprompter_rolls_and_keeps_its_place() {
     assert!(at >= 4.0, "{at}");
     // Larger letters: other lines, the same place in the text.
     let part = at / look().lines.len() as f64;
-    state(&mut harness).settings.prompter.size = 9.0;
+    state(&mut harness).settings.prompter.people[0].size = 9.0;
     harness.run_steps(3);
     let now = look();
     assert!((now.scroll.now() / now.lines.len() as f64 - part).abs() < 0.03);
     // A TV that isn't connected is waited for.
-    state(&mut harness).settings.prompter.screen = "Samsung TV".into();
+    state(&mut harness).settings.prompter.seat(0, "Samsung TV");
     harness.run_steps(3);
-    harness.get_by_label_contains("Waiting for Samsung TV");
+    harness.get_by_label_contains("Waiting for this screen");
     state(&mut harness).flush();
     drop(harness);
     let mut harness = window(&folder, 640.0, 480.0);
-    assert_eq!(state(&mut harness).settings.prompter.screen, "Samsung TV");
+    assert_eq!(state(&mut harness).settings.prompter.people[0].screen, "Samsung TV");
     assert_eq!(state(&mut harness).episode().unwrap().info.script, script);
     std::fs::remove_dir_all(&folder).unwrap();
 }
@@ -407,30 +407,83 @@ fn the_wizard_notices_a_new_screen() {
     click(&mut harness, "Create show");
     state(&mut harness).prompter.screens = vec![screen(0, "Built-in", true)];
     click(&mut harness, "Record");
-    click(&mut harness, "Connect a screen");
+    click(&mut harness, "Teleprompter");
+    click(&mut harness, "Connect a screen for Person 1");
     click(&mut harness, "A TV over Wi-Fi");
     harness.get_by_label_contains("Waiting for the new screen");
-    assert!(!state(&mut harness).prompter.on);
     // The TV is there, and gone again, and back.
     let both = vec![screen(0, "Built-in", true), screen(1, "Living room", false)];
     state(&mut harness).prompter.screens = both.clone();
     harness.run_steps(3);
     harness.get_by_label_contains("Do you see the test picture?");
-    assert!(state(&mut harness).prompter.on);
+    assert_eq!(state(&mut harness).settings.prompter.people[0].screen, "Living room");
     state(&mut harness).prompter.screens.pop();
     harness.run_steps(3);
     harness.get_by_label_contains("Waiting for the new screen");
-    assert!(!state(&mut harness).prompter.on && state(&mut harness).settings.prompter.screen.is_empty());
+    assert_eq!(state(&mut harness).settings.prompter.people[0].screen, crate::prompter::WINDOW);
     state(&mut harness).prompter.screens = both;
     harness.run_steps(3);
     // Not this one: it isn't forced on anyone again, but can still be chosen.
     click(&mut harness, "No, try another");
     click(&mut harness, "A monitor or TV with a cable");
     harness.get_by_label_contains("Waiting for the new screen");
-    click(&mut harness, "Back");
+    click(&mut harness, "Other ways");
     click(&mut harness, "Living room");
+    // On to the next person, who takes another one.
+    click(&mut harness, "Yes, and add another person");
+    assert!(state(&mut harness).wizard.is_some() && state(&mut harness).settings.prompter.people.len() == 2);
+    state(&mut harness).prompter.screens.push(screen(2, "Kitchen", false));
+    harness.run_steps(3);
+    click(&mut harness, "Kitchen");
+    let boards = |s: &State| s.prompter.seats.iter().map(|s| crate::prompter::lock(&s.board).test.clone()).collect::<Vec<_>>();
+    assert_eq!(boards(state(&mut harness)), [None, Some("Person 2".to_owned())]);
     click(&mut harness, "Yes, use this screen");
     let state = state(&mut harness);
-    assert!(state.wizard.is_none() && state.prompter.on && state.settings.prompter.screen == "Living room");
+    let screens: Vec<&str> = state.settings.prompter.people.iter().map(|p| p.screen.as_str()).collect();
+    assert!(state.wizard.is_none() && state.prompter.on);
+    assert_eq!((screens, boards(state)), (vec!["Living room", "Kitchen"], vec![None, None]));
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn four_people_read_together() {
+    let folder = folder("four");
+    let mut harness = window(&folder, 1180.0, 760.0);
+    type_in(&mut harness, "Name of the show", "Friday Night Talk");
+    click(&mut harness, "Create show");
+    type_in(&mut harness, "Title of the new episode", "Pilot");
+    click(&mut harness, "Create episode");
+    let info = &mut state(&mut harness).episodes[0].info;
+    info.script = "Person 1: Good evening.\nPerson 2: Hello from me too.\n".repeat(30);
+    info.scripts.insert("4".into(), "Only the fourth one reads this.\n".repeat(20));
+    state(&mut harness).touch();
+    click(&mut harness, "Record");
+    click(&mut harness, "Teleprompter");
+    for _ in 0..3 {
+        state(&mut harness).settings.prompter.add().unwrap();
+        harness.run_steps(3);
+    }
+    state(&mut harness).settings.prompter.people[2].size = 9.0;
+    harness.run_steps(3);
+    let look = |s: &State, i: usize| crate::prompter::lock(&s.prompter.seats[i].board).clone();
+    let others = |s: &State, i: usize| look(s, i).lines.iter().filter(|l| l.other).count();
+    let now = state(&mut harness);
+    assert_eq!((others(now, 0), others(now, 1), others(now, 3)), (30, 30, 0));
+    assert!(look(now, 3).lines.iter().all(|l| l.words == "Only the fourth one reads this."));
+    // The same place in the text for all, whatever the size of their letters.
+    now.prompter.step(20.0);
+    let part = |s: &State, i: usize| look(s, i).scroll.now() / look(s, i).lines.len() as f64;
+    assert!((part(now, 0) - part(now, 2)).abs() < 0.02);
+    click(&mut harness, "Roll the script (Space)");
+    assert!((0..4).all(|i| look(state(&mut harness), i).scroll.running()));
+    // One leaves, and the others go on. The fourth keeps the script of their own.
+    click(&mut harness, "Remove Person 2");
+    let now = state(&mut harness);
+    assert_eq!(now.settings.prompter.people.iter().map(|p| p.id).collect::<Vec<_>>(), [1, 3, 4]);
+    assert!(look(now, 2).scroll.running() && look(now, 2).lines[0].words.starts_with("Only the fourth"));
+    now.flush();
+    drop(harness);
+    let mut harness = window(&folder, 640.0, 480.0);
+    assert_eq!(state(&mut harness).episode().unwrap().info.scripts.len(), 1);
     std::fs::remove_dir_all(&folder).unwrap();
 }

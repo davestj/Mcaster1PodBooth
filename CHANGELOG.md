@@ -3,6 +3,8 @@
 ## Not released yet
 
 - Smaller text, buttons, fields and icons, so more fits on the screen. Settings still makes everything larger, up to 200 percent.
+- Teleprompters for up to eight people, each with a name, a screen, a letter size and mirroring of their own, all rolling together.
+  A paragraph that begins with a name stands out on that person's screen, and anyone can have a script of their own.
 - Connect a screen: a guide for a TV over Wi-Fi (AirPlay on the Mac), a monitor with a cable, or an Android phone or tablet, an iPad
   or a TV with a browser, by scanning a code. PodBooth notices the new screen by itself and shows a test picture on it.
 - Teleprompter: write a script for each episode in Plan, and show it in Record on a second monitor, on a TV that the system uses as a
