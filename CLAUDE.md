@@ -18,7 +18,7 @@ Standalone podcast studio in Rust. Read `docs/REQUIREMENTS.md`, `docs/DESIGN.md`
 - Source files start with `// SPDX-License-Identifier: GPL-3.0-or-later`.
 - Do not change network settings on any machine unless Dave asks.
 - Mcaster1Studio2 and Mcaster1DSPEncoder2 keep their own podcast plans. Never change them from here.
-- Commit and push only when Dave says so, without any attribution to an AI.
+- Commit and push every finished and tested round to `main` (Dave, 2026-12-29), without any attribution to an AI.
 
 ## Working on it
 

@@ -7,7 +7,7 @@ mod https;
 mod ssh;
 
 pub use feed::feed;
-pub use https::check_public;
+pub use https::{check_public, get};
 
 use std::fmt;
 use std::path::{Path, PathBuf};

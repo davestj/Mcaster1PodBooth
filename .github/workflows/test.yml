@@ -1,0 +1,27 @@
+# The tests, on one system. Called by linux.yml, windows.yml and macos.yml, so that each has its own badge.
+# Nothing here signs or publishes.
+name: Tests
+on:
+  workflow_call:
+    inputs:
+      os:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ inputs.os }}-${{ hashFiles('Cargo.lock') }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config mesa-vulkan-drivers
+      - run: cargo test --workspace --locked --no-fail-fast
+      - run: cargo run --locked -- --version

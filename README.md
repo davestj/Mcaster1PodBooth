@@ -1,23 +1,89 @@
+<div align="center">
+
+<img src="crates/app/assets/app.png" width="128" alt="Mcaster1PodBooth icon">
+
 # Mcaster1PodBooth
 
-A podcast studio in one app: record, edit, publish. Written in Rust, macOS first, then Windows and Linux.
+**A podcast studio in one app: record, edit, publish. For macOS, Windows and Linux. Written in Rust.**
 
-**State: 0.1.0-alpha.** Record every microphone of a sound device into its own file while you hear yourself, play jingles from
-a soundboard, cut, clean up and place the voices, add music and chapters, make a stereo MP3 at podcast loudness, and publish
-it with its feed by HTTPS PUT, SFTP or SCP.
+[![Version](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdavestj%2FMcaster1PodBooth%2Fmain%2FCargo.toml&query=workspace.package.version&label=version&color=0ea5e9)](CHANGELOG.md)
+[![macOS](https://github.com/davestj/Mcaster1PodBooth/actions/workflows/macos.yml/badge.svg?branch=main)](https://github.com/davestj/Mcaster1PodBooth/actions/workflows/macos.yml)
+[![Windows](https://github.com/davestj/Mcaster1PodBooth/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/davestj/Mcaster1PodBooth/actions/workflows/windows.yml)
+[![Linux](https://github.com/davestj/Mcaster1PodBooth/actions/workflows/linux.yml/badge.svg?branch=main)](https://github.com/davestj/Mcaster1PodBooth/actions/workflows/linux.yml)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-1565c0)](LICENSE)
+
+![Podcast studio](https://img.shields.io/badge/app-podcast%20studio-ffc42e)
+![macOS](https://img.shields.io/badge/macOS-13%2B-0d2342?logo=apple&logoColor=white)
+![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20%28early%20test%29-0d2342)
+![Linux](https://img.shields.io/badge/Linux-Ubuntu%20%7C%20Debian%20%28early%20test%29-0d2342?logo=linux&logoColor=white)
+![Rust 1.95+](https://img.shields.io/badge/Rust-1.95%2B-0d2342?logo=rust&logoColor=white)
+![Sound](https://img.shields.io/badge/sound-24--bit%20%7C%20stereo%20MP3%20%7C%20--16%20LUFS-0d2342)
+![Publishing](https://img.shields.io/badge/publishing-HTTPS%20%7C%20SFTP%20%7C%20SCP-0d2342?logo=rss&logoColor=white)
+
+[Website](https://mcaster1.com/mcaster1podbooth/) ·
+[What's new](CHANGELOG.md) ·
+[Plan](docs/PLAN.md) ·
+[Report a problem](https://github.com/davestj/Mcaster1PodBooth/issues)
+
+<img src="docs/images/record.jpg" width="900" alt="Recording: a 3D microphone in the booth, the clock, and a level for each microphone">
+<img src="docs/images/edit.jpg" width="900" alt="Editing: waveforms of host and guest with cuts, chapters, and controls for each voice">
+
+</div>
+
+**An early version, in development.** macOS is the only system tried by hand so far; Windows and Linux are tested by GitHub on
+every push. Keep copies of recordings that matter.
+
+## What it does
+
+| | |
+|---|---|
+| **Plan** | Shows and episodes with notes and a cover picture, and the show's own music and sounds |
+| **Record** | A 24-bit file for each microphone, or a mixer as a stereo track; hear yourself; markers; a take survives a crash |
+| **Soundboard** | Jingles on F1 to F12 while you record; they stay separate from the voices, so they can still be moved out |
+| **Edit** | Cut, trim, bring back, undo and zoom; your recordings are never changed |
+| **Voices** | Volume, place from left to right, noise removal, even loudness and less rumble, for each microphone |
+| **Music** | Intro, outro and background from MP3, M4A, WAV, AIFF, FLAC or OGG, which go down by themselves while someone talks |
+| **Finish** | Stereo MP3 at -16 LUFS with title, notes, cover and chapters inside |
+| **Publish** | Episode, cover and RSS feed by HTTPS PUT, SFTP or SCP, always encrypted; passwords stay in the system's keychain |
+
+## Get it
+
+Installers will be on [mcaster1.com/mcaster1podbooth](https://mcaster1.com/mcaster1podbooth/). In the app, **Settings > Check for
+updates** tells whether there is a newer version.
+
+## Build and run
+
+This needs Rust 1.95+. On Linux, also `libasound2-dev` and `pkg-config`; on macOS and Windows, nothing else.
 
 ```bash
 cargo run --release                 # the app
-cargo xtask app                     # Mcaster1PodBooth.app in dist/, for this Mac only
-cargo test --workspace              # needs OpenSSH and openssl; no sound device
+cargo run --release -- --help       # rooms, inputs and screenshots from the command line
+cargo test --workspace              # needs no sound device; the server tests need OpenSSH and openssl
 cargo xtask policy                  # fails if anything but Rust gets in
+cargo xtask app                     # Mcaster1PodBooth.app in dist/, for this Mac only
 ```
 
-| Document | What it holds |
-|---|---|
-| [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) | Language, libraries, sound, security |
-| [docs/DESIGN.md](docs/DESIGN.md) | Brand, screens, responsive layout |
-| [docs/SCOPE.md](docs/SCOPE.md) | Features, and what comes from the older apps |
-| [docs/PLAN.md](docs/PLAN.md) | Phases, exit tests, open decisions |
+## 100% Rust
 
-© 2026 David St. John. [GPL-3.0-or-later](LICENSE).
+The app, its sound engine, MP3 encoder, 3D scene, server connections and tools are Rust. `ring`, for encryption, is the one
+library that contains anything else; besides it there are only the operating system's own interfaces. `cargo xtask policy` checks
+that.
+
+## Layout
+
+| Crate | Job |
+|---|---|
+| `podbooth-core` | Shows, episodes, takes and cuts, and saving them |
+| `podbooth-dsp` | Noise removal, even loudness, less rumble, music below voices |
+| `podbooth-codecs` | Recordings, mixing, music files, MP3 with tags and chapters |
+| `podbooth-audio` | Sound devices: recording, playing, hearing yourself |
+| `podbooth-publish` | RSS feed, HTTPS, SFTP, SCP |
+| `podbooth-scene` | The 3D booth and icons |
+| `podbooth-app` | The window |
+| `xtask` | Policy check, icons, packages |
+
+More in [docs](docs): [requirements](docs/REQUIREMENTS.md), [design](docs/DESIGN.md), [scope](docs/SCOPE.md), [plan](docs/PLAN.md).
+
+Branding follows the MediaCast One press page: https://mediacast.one/press.php
+
+Copyright (C) 2026 David St. John. Licensed under GPL-3.0-or-later; see [LICENSE](LICENSE).

@@ -52,6 +52,10 @@ impl<T: Send + 'static> Job<T> {
     }
 }
 
+pub fn check_updates() -> Job<anyhow::Result<crate::updates::Release>> {
+    Job::start(|_| crate::updates::ask())
+}
+
 /// `count` is the number of bars for each track.
 pub fn outlines(files: Vec<PathBuf>, count: usize) -> Job<Vec<Vec<f32>>> {
     Job::start(move |_| files.iter().map(|f| podbooth_codecs::outline(f, count).unwrap_or_default()).collect())

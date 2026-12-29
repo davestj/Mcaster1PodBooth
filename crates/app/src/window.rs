@@ -12,6 +12,8 @@ use crate::parts::{self, within};
 use crate::rooms;
 use crate::state::{Room, State};
 use crate::theme::{self, DIM, EDGE, GAP, GLASS, GREEN, RED, RED_TEXT, Size, TEXT};
+use crate::updates::{self, Release};
+use crate::work::{self, Job};
 
 const SAMPLES: u16 = 4;
 /// Before a picture is taken, so that everything has settled.
@@ -129,6 +131,8 @@ pub struct View {
     /// Whether there is a graphics device for the booth.
     pub scene: bool,
     settings_open: bool,
+    asking: Option<Job<anyhow::Result<Release>>>,
+    release: Option<Result<Release, String>>,
     time: f32,
     level: f32,
     recording: f32,
@@ -143,6 +147,8 @@ impl View {
             icons: Icons::new()?,
             scene: false,
             settings_open: false,
+            asking: None,
+            release: None,
             time: 0.0,
             level: 0.0,
             recording: 0.0,
@@ -371,6 +377,9 @@ impl View {
                 self.state.question = None;
             }
         }
+        if let Some(done) = self.asking.as_ref().and_then(Job::poll) {
+            (self.asking, self.release) = (None, Some(done.and_then(|r| r.map_err(|e| format!("{e:#}")))));
+        }
         if self.settings_open {
             let modal = Modal::new(Id::unique("settings")).show(ui.ctx(), |ui| {
                 ui.set_width(380.0);
@@ -389,7 +398,30 @@ impl View {
                 ui.checkbox(&mut settings.plain, "Plain background");
                 ui.add_space(4.0);
                 parts::dim(ui, format!("Shows are in {}", self.state.folder.display()));
-                parts::dim(ui, format!("Version {}", env!("CARGO_PKG_VERSION")));
+                ui.horizontal(|ui| {
+                    parts::dim(ui, format!("Version {}", updates::VERSION));
+                    if self.asking.is_some() {
+                        ui.spinner();
+                    } else if ui
+                        .button("Check for updates")
+                        .on_hover_text("Asks mcaster1.com. Nothing about you is sent.")
+                        .clicked()
+                    {
+                        (self.asking, self.release) = (Some(work::check_updates()), None);
+                    }
+                });
+                match &self.release {
+                    Some(Ok(r)) if r.newer => {
+                        ui.label(RichText::new(format!("Version {} of {} is there", r.version, r.date)).color(GREEN));
+                        ui.label(&r.notes);
+                        if ui.button("Open its page").clicked() {
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(updates::PAGE));
+                        }
+                    }
+                    Some(Ok(_)) => drop(ui.label("You have the newest version.")),
+                    Some(Err(why)) => drop(ui.label(RichText::new(why).color(RED_TEXT))),
+                    None => {}
+                }
                 if ui.button("Close").clicked() {
                     self.settings_open = false;
                 }

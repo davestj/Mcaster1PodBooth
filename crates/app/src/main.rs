@@ -10,6 +10,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod updates;
 mod window;
 mod work;
 
@@ -26,6 +27,7 @@ Mcaster1PodBooth
   --record <seconds>       record at once, then stop
   --size <width>x<height>
   --screenshot <file.png>  save a picture of the window and quit
+  --check-updates          tell whether there is a newer version
   --version
 
 Shows are in the folder that MC1PODBOOTH_DIR names, or in Mcaster1PodBooth in your music folder.";
@@ -46,6 +48,15 @@ fn options() -> Result<Option<Options>, String> {
         match arg.as_str() {
             "--version" => {
                 println!("{}", env!("CARGO_PKG_VERSION"));
+                return Ok(None);
+            }
+            "--check-updates" => {
+                let found = updates::ask().unwrap_or_else(|e| {
+                    eprintln!("{e:#}");
+                    std::process::exit(1)
+                });
+                let word = if found.newer { "a newer version" } else { "nothing newer" };
+                println!("{word}: {} of {}, this is {}\n{}", found.version, found.date, updates::VERSION, found.notes);
                 return Ok(None);
             }
             "--help" | "-h" => {

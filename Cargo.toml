@@ -4,7 +4,7 @@ members = ["crates/*", "xtask"]
 default-members = ["crates/app"]
 
 [workspace.package]
-version = "0.1.0-alpha"
+version = "0.1.1-alpha"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"
@@ -25,6 +25,7 @@ rfd = "0.18"
 rtrb = "0.4"
 rusty_mp3 = "1.8"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 toml = "1"
 
 symphonia = { version = "0.6", default-features = false, features = ["aac", "aiff", "alac", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }

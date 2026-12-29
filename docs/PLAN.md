@@ -42,7 +42,7 @@ A phase is done when its exit test passed with printed proof and Dave has tried 
 1. `ring` is the one exception to 100% Rust.
 2. Mcaster1Studio2 and Mcaster1DSPEncoder2 keep their own podcast plans. Don't touch them.
 3. Reused code is copied into this project, with the commit it came from.
-4. Git since 2026-12-29, when Dave asked for it. Commits and pushes only when he says so.
+4. Git since 2026-12-29, when Dave asked for it. Finished rounds are committed and pushed regularly.
 5. Every finished file is stereo.
 5. Gold and Corp Blue lead.
 6. Uploads by HTTPS PUT, SFTP and SCP.

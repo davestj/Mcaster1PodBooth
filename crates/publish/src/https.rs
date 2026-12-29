@@ -81,6 +81,14 @@ pub fn upload(server: &Server, secret: &Secret, files: &[Upload], count: &mut Co
     Ok(())
 }
 
+/// A short text from a web address, and the code of the answer.
+pub fn get(url: &str) -> Result<(u16, String)> {
+    let mut response = agent(None, 0)?.get(url).call().with_context(|| format!("asking for {url}"))?;
+    let status = response.status().as_u16();
+    let text = response.body_mut().with_config().limit(1 << 18).read_to_string().context("reading the answer")?;
+    Ok((status, text))
+}
+
 /// Whether listeners get the whole file at its public address.
 pub fn check_public(url: &str, bytes: u64, authority: Option<&Path>) -> Result<()> {
     let response = agent(authority, 5)?.head(url).call().with_context(|| format!("asking for {url}"))?;

@@ -1,0 +1,17 @@
+# What's new in Mcaster1PodBooth
+
+## 0.1.1-alpha - 2026-12-29
+
+- Check for updates in Settings, and `--check-updates` on the command line. Nothing about you is sent.
+- Record a mixer or a stereo microphone as one stereo track.
+- Hear yourself on your headphones while you record, in stereo. It switches itself off when speakers feed the microphone.
+- Place each voice between left and right.
+
+## 0.1.0-alpha - 2026-12-29
+
+- Shows, episodes and takes, with one 24-bit file for each microphone. A take survives a crash.
+- Soundboard on F1 to F12, music under the voices, intro and outro.
+- Cutting and trimming that never changes a recording, with undo.
+- For each voice: volume, noise removal, even loudness, less rumble. Fades at both ends.
+- Stereo MP3 at -16 LUFS with title, cover and chapters inside.
+- Publishing with the feed by HTTPS PUT, SFTP and SCP, always encrypted.
