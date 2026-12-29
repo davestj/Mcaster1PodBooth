@@ -228,6 +228,7 @@ fn teleprompter(ui: &mut Ui, state: &mut State) {
         let shown = if settings.screen.is_empty() { "In a window" } else { &settings.screen };
         let combo = ComboBox::from_id_salt("screen").width(200.0).selected_text(shown.to_owned()).show_ui(ui, |ui| {
             ui.selectable_value(&mut settings.screen, String::new(), "In a window");
+            ui.selectable_value(&mut settings.screen, prompter::WEB.to_owned(), prompter::WEB);
             for s in &prompter.screens {
                 let here = if s.here { "  ·  this one" } else { "" };
                 let about = format!("{}  ·  {} x {}{here}", s.name, s.pixels.0, s.pixels.1);
@@ -266,7 +267,17 @@ fn teleprompter(ui: &mut Ui, state: &mut State) {
     if words == 0 {
         dim(ui, "This episode has no script yet. Write it in Plan.");
     }
-    if !settings.screen.is_empty() && prompter.chosen(settings).is_none() {
+    if let Some(web) = &prompter.web {
+        let (text, color) = match web {
+            Ok(web) => match web.viewers() {
+                0 => (format!("Open {} there. Connect a screen shows a code to scan.", web.address), GOLD),
+                1 => ("One device shows it.".to_owned(), GREEN),
+                n => (format!("{n} devices show it."), GREEN),
+            },
+            Err(e) => (e.clone(), RED_TEXT),
+        };
+        ui.label(RichText::new(text).color(color));
+    } else if !settings.screen.is_empty() && prompter.chosen(settings).is_none() {
         ui.label(RichText::new(format!("Waiting for {}. Connect a screen shows how.", settings.screen)).color(GOLD));
     }
     ui.horizontal_wrapped(|ui| {

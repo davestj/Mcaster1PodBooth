@@ -63,10 +63,15 @@ pub fn run(options: Options) -> Result<(), String> {
             state.room = options.room.unwrap_or_default();
             state.forced_input = options.input;
             state.record_for = options.record;
-            state.wizard = options.wizard.then(|| Wizard::new(&state));
+            state.wizard = options.wizard.map(|way| Wizard::new(&state).at(&mut state, &way));
+            let tell_address = options.prompter.as_deref() == Some("web");
             if let Some(screen) = options.prompter {
                 state.prompter.on = true;
-                state.settings.prompter.screen = if screen == "window" { String::new() } else { screen };
+                state.settings.prompter.screen = match screen.as_str() {
+                    "window" => String::new(),
+                    "web" => prompter::WEB.to_owned(),
+                    _ => screen,
+                };
             }
             let mut view = View::new(&cc.egui_ctx, state)?;
             view.scene = true;
@@ -74,6 +79,7 @@ pub fn run(options: Options) -> Result<(), String> {
                 view,
                 screenshot: options.screenshot,
                 main: options.room.is_some(),
+                tell_address,
                 record: options.record,
                 frames: 0,
                 start: Instant::now(),
@@ -91,6 +97,8 @@ struct App {
     screenshot: Option<PathBuf>,
     /// The picture is of this window, not of the teleprompter.
     main: bool,
+    /// Asked for on the command line.
+    tell_address: bool,
     record: Option<f64>,
     frames: u32,
     start: Instant,
@@ -101,6 +109,12 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.view.state.prompter.look(frame.winit_window().map(|w| &**w));
         self.view.logic(ctx);
+        if self.tell_address
+            && let Some(Ok(web)) = &self.view.state.prompter.web
+        {
+            println!("The teleprompter is at {}", web.address);
+            self.tell_address = false;
+        }
         if self.screenshot.is_none() {
             return;
         }

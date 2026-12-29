@@ -13,12 +13,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::parts;
 use crate::theme::{self, BLUE, GOLD, RED};
+use crate::web::Server;
 
 /// Parts of the width: the empty edge on both sides, and the height of a line for letters of size 1.
 pub const EDGE: f32 = 0.06;
 pub const LEADING: f32 = 1.3;
 /// How far down the line is that one reads.
 pub const READING: f32 = 0.36;
+
+/// Stands for the browsers of other devices, among the names of screens.
+pub const WEB: &str = "Phone, tablet or browser";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -89,6 +93,18 @@ pub struct Board {
 }
 
 impl Board {
+    pub fn testing(&self) -> bool {
+        self.test.is_some()
+    }
+
+    #[cfg(test)]
+    pub fn load(&mut self, lines: Vec<String>, rate: f64) {
+        self.scroll.end = lines.len().saturating_sub(1) as f64;
+        self.scroll.rate = rate;
+        self.lines = Arc::new(lines);
+        self.version += 1;
+    }
+
     pub fn set_test(&mut self, screen: Option<String>) {
         self.test = screen;
         self.version += 1;
@@ -147,6 +163,8 @@ pub struct Prompter {
     pub on: bool,
     pub screens: Vec<Screen>,
     looked: Option<Instant>,
+    /// For other devices, while they are what is chosen.
+    pub web: Option<Result<Server, String>>,
     made_of: Option<(String, Settings)>,
     /// Takes a picture of it, once.
     pub photo: Arc<Mutex<Option<Photo>>>,
@@ -170,6 +188,11 @@ impl Prompter {
 
     /// Brings the script and the settings to the screens.
     pub fn update(&mut self, ctx: &Context, script: &str, settings: &Settings, on_air: bool) {
+        if !self.on || settings.screen != WEB {
+            self.web = None;
+        } else if self.web.is_none() {
+            self.web = Some(Server::start(self.board.clone()).map_err(|e| format!("{e:#}")));
+        }
         if !self.on {
             return;
         }

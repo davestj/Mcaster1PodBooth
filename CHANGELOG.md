@@ -3,6 +3,8 @@
 ## Not released yet
 
 - Smaller text, buttons, fields and icons, so more fits on the screen. Settings still makes everything larger, up to 200 percent.
+- Connect a screen: a guide for a TV over Wi-Fi (AirPlay on the Mac), a monitor with a cable, or an Android phone or tablet, an iPad
+  or a TV with a browser, by scanning a code. PodBooth notices the new screen by itself and shows a test picture on it.
 - Teleprompter: write a script for each episode in Plan, and show it in Record on a second monitor, on a TV that the system uses as a
   display, or in a window. Speed in words a minute, size of the letters, mirror image, and rolling along with the recording. Space,
   the arrow keys and remote controls for slides work too.

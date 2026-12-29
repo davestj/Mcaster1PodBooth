@@ -16,6 +16,7 @@ use crate::theme::{GOLD, GREEN};
 enum Way {
     Wireless,
     Cable,
+    Browser,
 }
 
 pub struct Wizard {
@@ -43,12 +44,27 @@ impl Wizard {
         }
     }
 
+    /// For pictures of it.
+    pub fn at(mut self, state: &mut State, way: &str) -> Self {
+        if way == "web" {
+            self.open_page(state);
+        }
+        self
+    }
+
+    fn open_page(&mut self, state: &mut State) {
+        self.way = Some(Way::Browser);
+        prompter::lock(&state.prompter.board).set_test(Some(prompter::WEB.to_owned()));
+        state.settings.prompter.screen = prompter::WEB.to_owned();
+        state.prompter.on = true;
+    }
+
     /// Returns false when it is over.
     pub fn show(&mut self, ui: &mut Ui, state: &mut State) -> bool {
         let screens = others(state);
         self.known.retain(|k| screens.iter().any(|s| s.name == *k));
         if self.trying.is_none()
-            && self.way.is_some()
+            && matches!(self.way, Some(Way::Wireless | Way::Cable))
             && let Some(new) = screens.iter().find(|s| !self.known.contains(&s.name))
         {
             self.try_out(state, new.name.clone());
@@ -66,6 +82,7 @@ impl Wizard {
                     (Some(name), _) => self.test(ui, state, &name),
                     (None, Some(Way::Wireless)) => self.wireless(ui),
                     (None, Some(Way::Cable)) => self.cable(ui),
+                    (None, Some(Way::Browser)) => self.browser(ui, state),
                     (None, None) => self.choose(ui, state, &screens),
                 };
             });
@@ -109,6 +126,9 @@ impl Wizard {
         }
         if row(ui, "A monitor or TV with a cable", "HDMI, USB-C or DisplayPort. The steadiest picture.", false) {
             self.way = Some(Way::Cable);
+        }
+        if row(ui, "An Android phone or tablet, an iPad, or a TV with a browser", "Scan a code. Nothing to install.", false) {
+            self.open_page(state);
         }
         dim(
             ui,
@@ -179,6 +199,58 @@ impl Wizard {
         self.waiting(ui)
     }
 
+    fn browser(&mut self, ui: &mut Ui, state: &mut State) -> bool {
+        heading(ui, "Phone, tablet or browser");
+        let mut viewers = 0;
+        match &state.prompter.web {
+            Some(Ok(web)) => {
+                viewers = web.viewers();
+                step(ui, 1, "Bring the device into the same Wi-Fi network as this computer.");
+                step(ui, 2, "Point its camera at this code, or type the address into its browser.");
+                ui.vertical_centered(|ui| {
+                    code(ui, &web.address);
+                    ui.add(egui::Label::new(RichText::new(&web.address).monospace()).selectable(true));
+                });
+                step(ui, 3, "Turn the device sideways, and set its screen to stay on.");
+                if cfg!(any(target_os = "macos", windows)) {
+                    dim(
+                        ui,
+                        "If the system asks whether PodBooth may accept incoming connections, allow it. Otherwise the page stays empty.",
+                    );
+                }
+            }
+            Some(Err(e)) => {
+                ui.label(RichText::new(e).color(crate::theme::RED_TEXT));
+            }
+            None => {}
+        }
+        dim(ui, "The page isn't encrypted, so use it in your own network. It is only there while the teleprompter is on.");
+        ui.separator();
+        ui.horizontal(|ui| {
+            if viewers == 0 {
+                ui.spinner();
+                ui.label(RichText::new("Waiting for the device").color(GOLD));
+            } else {
+                ui.label(RichText::new("Connected. Do you see the test picture?").color(GREEN));
+            }
+        });
+        ui.horizontal(|ui| {
+            if main_button(ui, "Yes, use it", viewers > 0).clicked() {
+                return false;
+            }
+            if ui.button("Back").clicked() {
+                self.back(state);
+                self.way = None;
+            }
+            if ui.button("Cancel").clicked() {
+                self.back(state);
+                return false;
+            }
+            true
+        })
+        .inner
+    }
+
     fn waiting(&mut self, ui: &mut Ui) -> bool {
         ui.separator();
         ui.horizontal(|ui| {
@@ -219,6 +291,21 @@ impl Wizard {
 /// Every screen but the one with this window.
 fn others(state: &State) -> Vec<Screen> {
     state.prompter.screens.iter().filter(|s| !s.here).cloned().collect()
+}
+
+/// An address for cameras to read.
+fn code(ui: &mut Ui, address: &str) {
+    let Ok(code) = qrcode::QrCode::new(address) else { return };
+    let (width, cells) = (code.width(), code.to_colors());
+    // The white edge belongs to it.
+    let cell = 4.0;
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat((width + 8) as f32 * cell), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Code with the address"));
+    ui.painter().rect_filled(rect, 4, egui::Color32::WHITE);
+    for (i, _) in cells.iter().enumerate().filter(|(_, c)| **c == qrcode::Color::Dark) {
+        let at = rect.min + egui::vec2((i % width + 4) as f32, (i / width + 4) as f32) * cell;
+        ui.painter().rect_filled(egui::Rect::from_min_size(at, egui::Vec2::splat(cell)), 0, egui::Color32::BLACK);
+    }
 }
 
 fn step(ui: &mut Ui, number: u32, text: &str) {

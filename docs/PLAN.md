@@ -51,6 +51,9 @@ A phase is done when its exit test passed with printed proof and Dave has tried 
 
 ## Open
 
-The teleprompter works in a window. Still to be tried: a second monitor, and a TV over AirPlay.
+The teleprompter works in a window, and in Chrome at the size of a phone. Still to be tried: a second monitor, a TV over AirPlay, a
+real Android device. macOS has no way for an app to start AirPlay for a screen by itself, so the wizard guides and then notices it.
+
+Google Cast (Chromecast, Google TV): it needs a page of ours that is registered with Google under Dave's name. Ask first.
 
 Free, or paid parts later? The online services of phase 5 cost money to run.

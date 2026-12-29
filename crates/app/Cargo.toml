@@ -14,6 +14,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 directories.workspace = true
 eframe.workspace = true
+getrandom = "0.4"
 image.workspace = true
 jiff.workspace = true
 mdns-sd = { version = "0.23", default-features = false }
@@ -22,6 +23,7 @@ podbooth-codecs = { path = "../codecs" }
 podbooth-core = { path = "../core" }
 podbooth-publish = { path = "../publish" }
 podbooth-scene = { path = "../scene" }
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
 rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
