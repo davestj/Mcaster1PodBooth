@@ -23,5 +23,13 @@ jobs:
           key: ${{ inputs.os }}-${{ hashFiles('Cargo.lock') }}
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config mesa-vulkan-drivers
-      - run: cargo test --workspace --locked --no-fail-fast
+      # What fails is also said beside the run, where it can be read without logging in.
+      - shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace --locked --no-fail-fast 2>&1 | tee tests.log || {
+            grep -E 'panicked at|FAILED|^error|^ +(left|right):' -A2 tests.log | head -c 3000 | tr -d '\r' \
+              | sed -e 's/%/%25/g' | awk 'BEGIN { printf "::error::" } { printf "%s%%0A", $0 } END { print "" }'
+            exit 1
+          }
       - run: cargo run --locked -- --version
