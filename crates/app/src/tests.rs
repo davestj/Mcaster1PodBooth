@@ -249,7 +249,15 @@ fn an_episode_goes_to_a_server() {
         keys.canonicalize().unwrap().display()
     );
     std::fs::write(keys.join("config"), config).unwrap();
-    let mut sshd = Command::new("/usr/sbin/sshd").args(["-D", "-f"]).arg(keys.join("config")).spawn().unwrap();
+    // Ends with the test, even a failed one.
+    struct Sshd(std::process::Child);
+    impl Drop for Sshd {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let _sshd = Sshd(Command::new("/usr/sbin/sshd").args(["-D", "-f"]).arg(keys.join("config")).spawn().unwrap());
     std::thread::sleep(std::time::Duration::from_millis(500));
 
     let mut harness = window(&folder, 1180.0, 760.0);
@@ -337,8 +345,47 @@ fn an_episode_goes_to_a_server() {
     assert_eq!((sent.width(), sent.height()), (1400, 1400));
     // It arrived, but listeners can't get it, and that is said.
     assert!(matches!(&state.public, Some(Err(_))));
-    let _ = sshd.kill();
-    let _ = sshd.wait();
+    // With a camera, one click makes both files anew and sends them.
+    if podbooth_camera::WORKS && Command::new("ffmpeg").arg("-version").output().is_ok() {
+        let path = state.episodes[0].begin_film("Host", "Host").unwrap();
+        let args = ["-v", "error", "-f", "lavfi", "-i", "testsrc=s=1920x1080:r=30:d=4", "-c:v", "h264_videotoolbox"];
+        assert!(Command::new("ffmpeg").args(args).arg(&path).status().unwrap().success());
+        state.episodes[0].info.takes[0].films[0].seconds = 4.0;
+        assert!(state.episodes[0].info.takes[0].cut((1.0, 2.0)));
+        assert!(!state.has_export() && state.sends_video());
+        state.publish(None);
+        // A change while files are made: nothing goes out.
+        state.episodes[0].info.title = "Pilot 2".into();
+        wait(state);
+        assert!(state.plan.is_none() && state.news.as_ref().unwrap().text.contains("nothing was sent"));
+        state.episodes[0].info.title = "Pilot".into();
+        // Canceling ends all of it.
+        state.publish(None);
+        while state.finishing.is_none() {
+            state.update(0.02);
+        }
+        state.finishing.as_ref().unwrap().cancel();
+        wait(state);
+        assert!(state.plan.is_none() && !www.join("001-pilot.mp4").exists());
+        state.publish(None);
+        wait(state);
+        assert!(!state.news.as_ref().unwrap().bad, "{}", state.news.as_ref().unwrap().text);
+        let web = state.episodes[0].movie(podbooth_core::Format::Web);
+        assert_eq!(std::fs::read(www.join("001-pilot.mp4")).unwrap(), std::fs::read(web).unwrap());
+        let args = ["-v", "error", "-show_entries", "stream=codec_name,width,height:format=duration", "-of", "csv=p=0"];
+        // The voice has 3 seconds left, and music covers at most half of it: 6 + 3 - 1.5.
+        let probe = Command::new("ffprobe").args(args).arg(www.join("001-pilot.mp4")).output().unwrap();
+        let text = String::from_utf8(probe.stdout).unwrap();
+        assert!(text.contains("h264,1280,720") && text.contains("aac") && text.contains("7.5"), "{text}");
+        let feed = std::fs::read_to_string(www.join("feed.xml")).unwrap();
+        assert!(feed.contains("<podcast:source uri=\"https://127.0.0.1:9/show/001-pilot.mp4\"/>"), "{feed}");
+        assert_eq!(std::fs::read(www.join("001-pilot.mp3")).unwrap(), std::fs::read(state.episodes[0].export()).unwrap());
+        // Without the video, the feed forgets it.
+        state.show_mut().unwrap().info.audio_only = true;
+        state.publish(None);
+        wait(state);
+        assert!(!std::fs::read_to_string(www.join("feed.xml")).unwrap().contains("alternateEnclosure"));
+    }
     std::fs::remove_dir_all(folder).unwrap();
 }
 
@@ -548,14 +595,42 @@ fn film_it() {
     }
     assert!(state.has_export(), "{:?}", state.news.map(|n| n.text));
     let begun = std::time::Instant::now();
-    state.make_movie();
+    state.make_movie(podbooth_core::Format::Full);
     assert!(state.shooting.is_some());
     while state.shooting.is_some() {
         state.update(0.01);
         wait();
     }
     println!("{:?} in {:.1} s", state.movie, begun.elapsed().as_secs_f64());
-    assert!(state.has_movie(), "{:?}", state.news.map(|n| n.text));
+    assert!(state.has_movie(podbooth_core::Format::Full), "{:?}", state.news.map(|n| n.text));
+}
+
+/// Publishes the last show of a folder with its saved settings, as the button does. `ACCEPT` is the fingerprint of a new server:
+/// `PUBLISH=folder cargo test --release -p podbooth-app publish_it -- --ignored --nocapture`
+#[test]
+#[ignore = "sends an episode to a real server"]
+fn publish_it() {
+    let mut state = State::new(std::env::var_os("PUBLISH").unwrap().into());
+    let begun = std::time::Instant::now();
+    let mut said = "";
+    state.publish(std::env::var("ACCEPT").ok());
+    while state.plan.is_some() {
+        state.update(0.01);
+        let now = match (&state.finishing, &state.shooting, &state.sending) {
+            (Some(_), ..) => "the MP3",
+            (_, Some(_), _) => "the video",
+            (.., Some(_)) => "the server",
+            _ => said,
+        };
+        if now != said {
+            println!("{:5.1} s: {now}", begun.elapsed().as_secs_f64());
+            said = now;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    println!("{:5.1} s: {:?}", begun.elapsed().as_secs_f64(), state.news.as_ref().map(|n| &n.text));
+    println!("question {:?}, public {:?}", state.question, state.public);
+    assert!(state.news.is_some_and(|n| !n.bad));
 }
 
 /// Beeps in the sound and flashes in the pictures, at every full second. ffmpeg is not part of the app, so without it
@@ -595,14 +670,14 @@ fn a_video_is_in_step_with_its_sound() {
     take.look_at(5.5, "Guest");
     assert!(take.cut((7.3, 9.1)));
     state.show_take(Some(1));
-    state.make_movie();
+    state.make_movie(podbooth_core::Format::Full);
     let begun = std::time::Instant::now();
     while state.shooting.is_some() && begun.elapsed().as_secs() < 60 {
         state.update(0.01);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    assert!(state.has_movie(), "{:?}", state.news.map(|n| n.text));
-    let path = state.episodes[0].movie();
+    assert!(state.has_movie(podbooth_core::Format::Full), "{:?}", state.news.map(|n| n.text));
+    let path = state.episodes[0].movie(podbooth_core::Format::Full);
     let raw = |args: &[&str]| Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&path).args(args).output().unwrap().stdout;
     let sound = raw(&["-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"]);
     let sound: Vec<i16> = sound.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();

@@ -4,7 +4,7 @@
 use eframe::egui::{
     Align, Align2, Button, ComboBox, Layout, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
-use podbooth_core::{EVERYONE, ShowInfo, Take};
+use podbooth_core::{EVERYONE, Format, ShowInfo, Take};
 use podbooth_publish::Method;
 
 use crate::icons::{self, Icon};
@@ -1123,9 +1123,12 @@ fn video(ui: &mut Ui, state: &mut State, take: &Take) {
     }
     ui.separator();
     heading(ui, "The video");
-    dim(ui, "MP4 in 1080p with the same sound, your cuts and your choice of cameras. For YouTube, Spotify or your own site.");
-    let path = state.episode().map(|e| e.movie()).filter(|p| p.is_file());
-    let ready = state.has_movie();
+    dim(
+        ui,
+        "MP4 in 1080p with the same sound, your cuts and your choice of cameras, for YouTube or Spotify. Your own server gets a smaller one.",
+    );
+    let path = state.episode().map(|e| e.movie(Format::Full)).filter(|p| p.is_file());
+    let ready = state.has_movie(Format::Full);
     if ready {
         ui.label(RichText::new("The video is ready").font(theme::heavy(theme::BODY)).color(GREEN));
         if let Some(done) = &state.movie {
@@ -1137,7 +1140,7 @@ fn video(ui: &mut Ui, state: &mut State, take: &Take) {
     ui.horizontal_wrapped(|ui| {
         let name = if ready { "Make the video again" } else { "Make the video" };
         if ui.add_enabled(!state.busy(), Button::new(name)).clicked() {
-            state.make_movie();
+            state.make_movie(Format::Full);
         }
         if let Some(path) = path.filter(|_| ready)
             && ui.button("Show in Finder").clicked()
@@ -1165,6 +1168,10 @@ fn sound(ui: &mut Ui, state: &mut State) {
                 parts::time(state.sound().map_or(0.0, |s| s.seconds()))
             ),
         );
+        if state.plan.is_some() {
+            dim(ui, "Publishing is under way.");
+            return;
+        }
         if let Some(job) = &state.finishing {
             parts::progress(ui, job.part(), "Making the MP3");
             if ui.button("Cancel").clicked() {
@@ -1172,7 +1179,7 @@ fn sound(ui: &mut Ui, state: &mut State) {
             }
             return;
         }
-        if let Some((job, _)) = &state.shooting {
+        if let Some((job, ..)) = &state.shooting {
             parts::progress(ui, job.part(), "Making the video");
             if ui.button("Cancel").clicked() {
                 job.cancel();
@@ -1188,9 +1195,11 @@ fn sound(ui: &mut Ui, state: &mut State) {
         } else if state.has_export() {
             ui.label(RichText::new("There is an MP3 of this episode").color(GREEN));
         }
-        // One main button at a time: once there is a file, publishing is next.
+        // One main button at a time. With a server, that is publishing, which makes what is missing.
         let clicked = if state.has_export() {
             ui.button("Make it again").clicked()
+        } else if state.server.check().is_ok() {
+            ui.add_enabled(!state.busy(), Button::new("Make the MP3")).clicked()
         } else {
             main_button(ui, "Make the MP3", !state.busy()).clicked()
         };
@@ -1208,7 +1217,7 @@ fn server(ui: &mut Ui, state: &mut State) {
     glass(ui, |ui| {
         heading(ui, "2. Your server");
         dim(ui, "Always encrypted. The password goes into the system's keychain, once it has worked.");
-        let sending = state.sending.is_some();
+        let sending = state.plan.is_some();
         let mut changed = false;
         ui.add_enabled_ui(!sending, |ui| {
             let s = &mut state.server;
@@ -1271,33 +1280,59 @@ fn server(ui: &mut Ui, state: &mut State) {
         if changed {
             state.touch();
         }
-        if let Some(job) = &state.sending {
-            parts::progress(ui, job.part(), "Sending");
-            if ui.button("Cancel").clicked() {
-                job.cancel();
+        if state.plan.is_some() {
+            let cancel = |ui: &mut Ui| ui.button("Cancel").clicked();
+            if let Some(job) = &state.finishing {
+                parts::progress(ui, job.part(), "Making the MP3");
+                if cancel(ui) {
+                    job.cancel();
+                }
+            } else if let Some((job, ..)) = &state.shooting {
+                parts::progress(ui, job.part(), "Making the video");
+                if cancel(ui) {
+                    job.cancel();
+                }
+            } else if let Some(job) = &state.sending {
+                parts::progress(ui, job.part(), "Sending");
+                if cancel(ui) {
+                    job.cancel();
+                }
             }
             return;
         }
         if state.show().is_some_and(|s| s.info.cover.is_empty()) {
             ui.label(RichText::new("Apple Podcasts needs a cover picture. Choose one in Plan.").color(GOLD));
         }
+        let length = state.sound().map_or(0.0, |s| s.seconds());
+        let films = podbooth_camera::WORKS && state.current().is_some_and(|t| !t.films.is_empty());
+        if let (true, Some(show)) = (films, state.show_mut()) {
+            let mut video = !show.info.audio_only;
+            let size = parts::size(podbooth_camera::Quality::WEB.bytes(length));
+            let about = "In 720p, for your web site and for podcast apps that show videos. The others play the MP3";
+            if ui.checkbox(&mut video, format!("Send the video too, about {size}")).on_hover_text(about).changed() {
+                show.info.audio_only = !video;
+                state.touch();
+            }
+        }
         let published =
             state.episode().and_then(|e| e.info.published.as_ref()).map(|p| p.date.strftime("%B %-d, %Y").to_string());
-        if state.has_export() {
+        if state.has_export() || state.current().is_some() && state.server.check().is_ok() {
             let words = if published.is_some() { "Publish again" } else { "Publish episode" };
             if main_button(ui, words, !state.busy()).clicked() {
                 state.publish(None);
             }
         } else {
-            dim(ui, "Make the MP3 first.");
+            dim(ui, "Fill this in, and one click makes the files and sends them. Or make the MP3 first.");
         }
         if let Some(date) = published {
             ui.label(RichText::new(format!("Published on {date}")).color(GREEN));
         }
         match &state.public {
-            Some(Ok(url)) => {
+            Some(Ok(urls)) => {
                 ui.label(RichText::new("Checked: listeners can download it").color(GREEN));
-                ui.hyperlink(url);
+                for url in urls {
+                    ui.hyperlink(url);
+                }
             }
             Some(Err(why)) => {
                 ui.label(RichText::new(format!("It is on the server, but not at its public address: {why}")).color(GOLD));

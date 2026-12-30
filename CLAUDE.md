@@ -39,6 +39,8 @@ Standalone podcast studio in Rust. Read `docs/REQUIREMENTS.md`, `docs/DESIGN.md`
 
 - `crates/camera` talks to macOS, so it may use `unsafe`. `cargo run --release -p podbooth-camera --example film -- FOLDER SECONDS`
   records with every camera. It films whoever is there: ask or announce it, don't look at the pictures, and delete the files.
+- `PUBLISH=folder cargo test --release -p podbooth-app publish_it -- --ignored --nocapture` does what the Publish button does, with
+  the last show of that folder and its `server.toml`. It really sends.
 
 ## Releases
 

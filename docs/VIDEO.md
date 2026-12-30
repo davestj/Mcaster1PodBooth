@@ -69,7 +69,7 @@ An audio MP3 stays the main file of the feed, so no listener loses anything.
 | V1 | One camera with the voices, on macOS; import of video files from a phone; picture in Edit; same cuts; MP4 in 16:9 | An hour, sound and picture within 40 ms, `kill -9` costs under 2 seconds |
 | V2 | Several cameras, automatic switching by who talks, side by side, names, logo | A two-person episode cut by PodBooth alone |
 | V3 | Upright clips from a marked part, captions (needs transcripts, phase 4), thumbnail | A clip that is accepted by YouTube Shorts |
-| V4 | Large uploads that continue, video in the feed, upload to YouTube, handing over to MovieMate | A public episode on YouTube and on an own server |
+| V4 | Large uploads that continue, upload to YouTube (video on the own server and in the feed: done), handing over to MovieMate | A public episode on YouTube and on an own server |
 | V5 | Windows | The tests of V1 on Windows |
 
 V0 to V2 make PodBooth a video podcast studio. V3 makes it useful to vloggers.

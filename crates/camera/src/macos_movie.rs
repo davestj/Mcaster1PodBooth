@@ -30,11 +30,8 @@ use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
 use crate::compose::{Canvas, Plane, cells};
 use crate::file::{File, Pictures};
 use crate::system::{seconds, words};
-use crate::{FPS, HEIGHT, Movie, WIDTH, planes};
+use crate::{FPS, HEIGHT, Movie, Quality, WIDTH, planes};
 
-/// Bits for each second of the picture.
-const BITS: u32 = 12_000_000;
-const SOUND_BITS: u32 = 192_000;
 /// `aac ` and `lpcm` as the system writes them.
 const AAC: u32 = u32::from_be_bytes(*b"aac ");
 const PCM: u32 = u32::from_be_bytes(*b"lpcm");
@@ -50,9 +47,9 @@ fn numbers(list: &[(&str, u32)]) -> Settings {
     NSDictionary::from_retained_objects(&names, &values)
 }
 
-fn picture_settings() -> Option<Settings> {
-    let (w, h) = (NSNumber::new_usize(WIDTH), NSNumber::new_usize(HEIGHT));
-    let (bits, apart) = (NSNumber::new_u32(BITS), NSNumber::new_f64(2.0));
+fn picture_settings(quality: Quality) -> Option<Settings> {
+    let (w, h) = (NSNumber::new_usize(quality.width), NSNumber::new_usize(quality.height));
+    let (bits, apart) = (NSNumber::new_u32(quality.bits), NSNumber::new_f64(2.0));
     // SAFETY: Constants of the system, each with a value of the kind it asks for.
     unsafe {
         let inner: [&AnyObject; 2] = [&bits, &apart];
@@ -266,13 +263,13 @@ pub fn make(movie: &Movie, out: &Path, progress: &mut dyn FnMut(f32) -> bool) ->
 fn write(movie: &Movie, out: &Path, progress: &mut dyn FnMut(f32) -> bool) -> Result<(), String> {
     const NO: &str = "the system can't write this video";
     let url = NSURL::from_file_path(out).ok_or("this is no file name")?;
-    let settings = picture_settings().ok_or(NO)?;
+    let settings = picture_settings(movie.quality).ok_or(NO)?;
     // Stereo at the rate of the file.
     let sound_settings = numbers(&[
         ("AVFormatIDKey", AAC),
         ("AVNumberOfChannelsKey", 2),
         ("AVSampleRateKey", movie.rate),
-        ("AVEncoderBitRateKey", SOUND_BITS),
+        ("AVEncoderBitRateKey", movie.quality.sound_bits),
     ]);
     // SAFETY: Everything is used as its documentation asks, by one thread. Inputs are only added if the writer takes them,
     // and before writing begins.

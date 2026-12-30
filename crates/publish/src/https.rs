@@ -73,6 +73,7 @@ pub fn upload(server: &Server, secret: &Secret, files: &[Upload], count: &mut Co
         match response.status().as_u16() {
             200 | 201 | 204 => {}
             401 | 403 => bail!("the server refused the user name, password or token"),
+            413 => bail!("{} is larger than the server allows. Its owner can raise the limit", file.name),
             405 | 501 => bail!("the server doesn't accept uploads by PUT at this address"),
             code @ 300..=399 => bail!("the server points to another address (code {code}). Enter that one instead"),
             code => bail!("the server didn't take {} (code {code})", file.name),

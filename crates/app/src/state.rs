@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use podbooth_audio::{Device, Event, Input, InputFormat, InputSettings, Monitor, Part, Player, Shot, watch_inputs};
 use podbooth_codecs::{Finished, Sound, TakeReader, after_cuts};
-use podbooth_core::{Clip, Cue, Episode, Film, Made, Marker, Show, ShowInfo, Span, Take, load, save};
+use podbooth_core::{Clip, Cue, Episode, Film, Format, Made, Marker, Show, ShowInfo, Span, Take, load, save};
 use podbooth_publish::{Secret, Server, Trust};
 use serde::{Deserialize, Serialize};
 
@@ -208,15 +208,26 @@ pub struct State {
 
     making: Option<Made>,
     /// The video on its way, and the finished one.
-    pub shooting: Option<(Job<Result<Finished>>, Made)>,
+    pub shooting: Option<(Job<Result<Finished>>, Made, Format)>,
     pub movie: Option<Finished>,
     pub finished: Option<Finished>,
     pub server: Server,
     pub secret: Secret,
     pub sending: Option<Job<Sent>>,
+    /// What publishing is about to send, until it has arrived.
+    pub plan: Option<Plan>,
     /// Fingerprint that the user has to look at.
     pub question: Option<String>,
-    pub public: Option<Result<String, String>>,
+    pub public: Option<Result<Vec<String>, String>>,
+}
+
+/// Publishing in one go: files that are missing or outdated are made first.
+pub struct Plan {
+    /// Recipes of the MP3 and of the video. If they change underway, nothing is sent.
+    recipes: (String, Option<String>),
+    accepted: Option<String>,
+    /// The server lets us in.
+    welcome: bool,
 }
 
 type Importing = Job<(PathBuf, Vec<Result<Clip>>)>;
@@ -301,6 +312,7 @@ impl State {
             server: Server::default(),
             secret: Secret::default(),
             sending: None,
+            plan: None,
             question: None,
             public: None,
             folder,
@@ -1226,17 +1238,26 @@ impl State {
     }
 
     /// There is a video of what the editor shows.
-    pub fn has_movie(&self) -> bool {
+    pub fn has_movie(&self, format: Format) -> bool {
         let (Some(show), Some(episode), Some(take)) = (self.show(), self.episode(), self.current()) else { return false };
-        self.shooting.is_none() && episode.is_filmed_from(&show.info, take)
+        self.shooting.is_none() && episode.is_filmed_from(&show.info, take, format)
     }
 
-    pub fn make_movie(&mut self) {
+    /// Publishing includes the video.
+    pub fn sends_video(&self) -> bool {
+        let wanted = self.show().is_some_and(|s| !s.info.audio_only);
+        wanted && podbooth_camera::WORKS && self.current().is_some_and(|t| !t.films.is_empty())
+    }
+
+    pub fn make_movie(&mut self, format: Format) {
         let (Some(show), Some(episode), Some(take)) = (self.show(), self.episode(), self.current()) else { return };
         if !self.busy() && !take.films.is_empty() {
-            let made = Made { take: take.number, seconds: 0.0, recipe: episode.movie_recipe(&show.info, take) };
-            let job = work::film(show.clone(), episode.clone(), take.clone());
-            (self.shooting, self.movie) = (Some((job, made)), None);
+            let made = Made { take: take.number, seconds: 0.0, recipe: episode.movie_recipe(&show.info, take, format) };
+            let job = work::film(show.clone(), episode.clone(), take.clone(), format);
+            self.shooting = Some((job, made, format));
+            if format == Format::Full {
+                self.movie = None;
+            }
         }
     }
 
@@ -1250,9 +1271,7 @@ impl State {
     }
 
     pub fn publish(&mut self, accepted: Option<String>) {
-        if self.busy() || !self.has_export() {
-            return;
-        }
+        let Some(recipes) = self.recipes().filter(|_| !self.busy()) else { return };
         self.touch();
         self.flush();
         (self.question, self.public) = (None, None);
@@ -1263,19 +1282,56 @@ impl State {
         if self.secret.0.is_empty() {
             self.secret = self.server.saved_secret().unwrap_or_default();
         }
+        self.plan = Some(Plan { recipes, accepted, welcome: false });
+        self.go_on();
+    }
+
+    /// Of what publishing would send now.
+    fn recipes(&self) -> Option<(String, Option<String>)> {
+        let (show, episode, take) = (&self.show()?.info, self.episode()?, self.current()?);
+        Some((episode.recipe(show, take), self.sends_video().then(|| episode.movie_recipe(show, take, Format::Web))))
+    }
+
+    /// The next step of publishing.
+    fn go_on(&mut self) {
+        let Some(plan) = &self.plan else { return };
+        if self.recipes().as_ref() != Some(&plan.recipes) {
+            self.plan = None;
+            self.tell("Something was changed in the meantime, so nothing was sent. Publish again when you are done.", true);
+            return;
+        }
+        let trust = Trust { known_hosts: self.folder.join("known_hosts"), accepted: plan.accepted.clone() };
+        let (server, secret) = (self.server.clone(), self.secret.clone());
+        let video = plan.recipes.1.is_some();
+        let (sound_there, video_there) = (self.has_export(), !video || self.has_movie(Format::Web));
+        if !(sound_there && video_there || plan.welcome) {
+            self.sending = Some(work::knock(server, secret, trust));
+            return;
+        }
+        if !sound_there {
+            return self.make_mp3();
+        }
+        if !video_there {
+            return self.make_movie(Format::Web);
+        }
         let (Some(show), Some(episode)) = (self.show().cloned(), self.episode().cloned()) else { return };
         let seconds = episode.info.made.as_ref().map_or(0.0, |m| m.seconds);
-        let trust = Trust { known_hosts: self.folder.join("known_hosts"), accepted };
-        let (server, secret) = (self.server.clone(), self.secret.clone());
-        self.sending = Some(work::publish(Shipment { show, episode, seconds, server, secret, trust }));
+        self.sending = Some(work::publish(Shipment { show, episode, seconds, video, server, secret, trust }));
     }
 
     fn sent(&mut self, sent: Sent) {
+        if let (Sent::Welcome, Some(plan)) = (&sent, &mut self.plan) {
+            plan.welcome = true;
+            return;
+        }
+        self.plan = None;
         match sent {
+            Sent::Welcome => {}
             Sent::Unknown { fingerprint } => self.question = Some(fingerprint),
             Sent::Failed(e) => self.tell(e, true),
             Sent::Done(done, public) => {
                 let Some(episode) = self.episode.and_then(|i| self.episodes.get_mut(i)) else { return };
+                let what = if done.video.is_some() { "the episode, its video and the feed" } else { "the episode and the feed" };
                 episode.info.published = Some(done);
                 let result = episode.save();
                 if self.attempt(result).is_none() {
@@ -1285,7 +1341,7 @@ impl State {
                 // Only a password that worked is worth keeping.
                 let kept = if self.secret.0.is_empty() { Ok(()) } else { self.server.save_secret(&self.secret) };
                 if self.attempt(kept).is_some() {
-                    self.tell("Published. The server confirmed the episode and the feed.", false);
+                    self.tell(format!("Published. The server confirmed {what}."), false);
                 }
             }
         }
@@ -1337,29 +1393,40 @@ impl State {
             self.outlining = None;
             self.outlines = done.unwrap_or_default();
         }
-        if let Some(done) = self.shooting.as_ref().and_then(|(job, _)| job.poll()) {
-            let made = self.shooting.take().map(|(_, made)| made);
-            if let Some(movie) = self.attempt(done.map_err(anyhow::Error::msg).and_then(|r| r)) {
+        if let Some(done) = self.shooting.as_ref().and_then(|(job, ..)| job.poll()) {
+            let made = self.shooting.take().map(|(_, made, format)| (made, format));
+            let movie = self.attempt(done.map_err(anyhow::Error::msg).and_then(|r| r));
+            let mut good = false;
+            if let (Some(movie), Some((made, format))) = (movie, made) {
                 if let Some(episode) = self.episode.and_then(|i| self.episodes.get_mut(i)) {
-                    episode.info.movie = made.map(|m| Made { seconds: movie.seconds, ..m });
+                    let made = Some(Made { seconds: movie.seconds, ..made });
+                    match format {
+                        Format::Full => episode.info.movie = made,
+                        Format::Web => episode.info.web = made,
+                    }
                     let result = episode.save();
-                    self.attempt(result);
+                    good = self.attempt(result).is_some();
                 }
-                self.movie = Some(movie);
+                if format == Format::Full {
+                    self.movie = Some(movie);
+                }
             }
+            self.plan.take_if(|_| !good);
         }
         if let Some(done) = self.finishing.as_ref().and_then(Job::poll) {
             self.finishing = None;
             let done = done.map_err(anyhow::Error::msg).and_then(|r| r);
             let made = self.making.take();
+            let mut good = false;
             if let Some(finished) = self.attempt(done) {
                 if let Some(episode) = self.episode.and_then(|i| self.episodes.get_mut(i)) {
                     episode.info.made = made.map(|m| Made { seconds: finished.seconds, ..m });
                     let result = episode.save();
-                    self.attempt(result);
+                    good = self.attempt(result).is_some();
                 }
                 self.finished = Some(finished);
             }
+            self.plan.take_if(|_| !good);
         }
         if let Some(done) = self.painting.as_ref().and_then(Job::poll) {
             (self.painting, self.new_cover) = (None, false);
@@ -1369,8 +1436,14 @@ impl State {
             self.sending = None;
             match done {
                 Ok(sent) => self.sent(sent),
-                Err(e) => self.tell(e, true),
+                Err(e) => {
+                    self.plan = None;
+                    self.tell(e, true);
+                }
             }
+        }
+        if self.plan.is_some() && !self.busy() {
+            self.go_on();
         }
         if self.settings != self.saved {
             self.touch();

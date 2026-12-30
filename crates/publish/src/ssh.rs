@@ -74,6 +74,24 @@ pub fn upload(server: &Server, secret: &Secret, trust: &Trust, files: &[Upload],
     })
 }
 
+pub fn greet(server: &Server, secret: &Secret, trust: &Trust) -> Result<(), Failure> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    runtime.block_on(async {
+        let session = connect(server, secret, trust).await?;
+        // With SCP there is no way to look around.
+        if server.method == Method::Sftp {
+            let channel = session.channel_open_session().await?;
+            channel.request_subsystem(true, "sftp").await.context("the server offers no SFTP")?;
+            let sftp = SftpSession::new(channel.into_stream()).await.context("the server offers no SFTP")?;
+            let there = sftp.metadata(place(server, ".")).await;
+            there.with_context(|| format!("can't open the folder \"{}\" of the server", server.folder))?;
+            let _ = sftp.close().await;
+        }
+        let _ = session.disconnect(russh::Disconnect::ByApplication, "", "en").await;
+        Ok(())
+    })
+}
+
 async fn connect(server: &Server, secret: &Secret, trust: &Trust) -> Result<Handle<Client>, Failure> {
     let port = if server.port == 0 { 22 } else { server.port };
     let mut config = client::Config::default();

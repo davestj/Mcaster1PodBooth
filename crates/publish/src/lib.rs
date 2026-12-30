@@ -164,6 +164,15 @@ pub fn upload(server: &Server, secret: &Secret, trust: &Trust, files: &[Upload],
     }
 }
 
+/// Finds out whether the server lets us in, without sending anything. HTTPS can only tell once a file comes.
+pub fn greet(server: &Server, secret: &Secret, trust: &Trust) -> Result<(), Failure> {
+    server.check()?;
+    match server.method {
+        Method::Https => Ok(()),
+        Method::Sftp | Method::Scp => ssh::greet(server, secret, trust),
+    }
+}
+
 fn size(path: &Path) -> Result<u64> {
     Ok(std::fs::metadata(path).with_context(|| format!("reading {}", path.display()))?.len())
 }

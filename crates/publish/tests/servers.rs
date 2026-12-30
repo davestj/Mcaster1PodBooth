@@ -12,7 +12,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use podbooth_publish::{Failure, Method, Secret, Server, Trust, Upload, check_public, upload};
+use podbooth_publish::{Failure, Method, Secret, Server, Trust, Upload, check_public, greet, upload};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 
 fn folder(name: &str) -> PathBuf {
@@ -93,6 +93,7 @@ fn sftp_and_scp() {
     let send = |target: &Server, trust: &Trust| upload(target, &Secret::default(), trust, &files, &mut |_| true);
 
     // An unknown server gets nothing until its key was accepted.
+    assert!(matches!(greet(&target, &Secret::default(), &trust), Err(Failure::UnknownHost { .. })));
     let Err(Failure::UnknownHost { fingerprint }) = send(&target, &trust) else { panic!("the server was not asked about") };
     assert_eq!(fs::read_dir(&www).unwrap().count(), 0);
     trust.accepted = Some("SHA256:something-else".into());
@@ -100,6 +101,9 @@ fn sftp_and_scp() {
     trust.accepted = Some(fingerprint);
     send(&target, &trust).unwrap();
     trust.accepted = None;
+    greet(&target, &Secret::default(), &trust).unwrap();
+    let nowhere = Server { folder: "/no/such/folder".into(), ..target.clone() };
+    assert!(greet(&nowhere, &Secret::default(), &trust).is_err());
 
     // Twice, as files get replaced. By now the server is known.
     for method in [Method::Sftp, Method::Scp, Method::Scp] {

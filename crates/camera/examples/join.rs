@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use podbooth_camera::{HEIGHT, Movie, Picture, Shot, WIDTH, make};
+use podbooth_camera::{HEIGHT, Movie, Picture, Quality, Shot, WIDTH, make};
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -23,6 +23,7 @@ fn main() -> Result<(), String> {
         shots: shots.collect(),
         cover: Some(cover),
         labels: Vec::new(),
+        quality: Quality::FULL,
     };
     let begun = Instant::now();
     make(&movie, out.as_ref(), &mut |_| true)?;

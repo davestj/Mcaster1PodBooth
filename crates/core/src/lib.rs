@@ -34,6 +34,8 @@ pub struct ShowInfo {
     pub music: Music,
     /// For the soundboard, and to choose the music from.
     pub sounds: Vec<Clip>,
+    /// Publishing sends no video, even if there are cameras.
+    pub audio_only: bool,
     /// No names in the videos.
     pub nameless: bool,
     pub people: Vec<Person>,
@@ -135,6 +137,9 @@ pub struct EpisodeInfo {
     /// What the video was made from.
     #[serde(default)]
     pub movie: Option<Made>,
+    /// What the smaller video for the web was made from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web: Option<Made>,
     /// Set only after the server confirmed the upload.
     #[serde(default)]
     pub published: Option<Published>,
@@ -326,6 +331,23 @@ pub struct Published {
     pub file: String,
     pub bytes: u64,
     pub seconds: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<PublishedVideo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublishedVideo {
+    pub file: String,
+    pub bytes: u64,
+}
+
+/// The videos that can be made of an episode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    /// For places that compress it again, such as YouTube.
+    Full,
+    /// Small enough to play from one's own server.
+    Web,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -396,6 +418,7 @@ impl Show {
             bare: false,
             made: None,
             movie: None,
+            web: None,
             published: None,
         };
         let episode = Episode { folder, info };
@@ -449,14 +472,22 @@ impl Episode {
     }
 
     /// The same for the video.
-    pub fn is_filmed_from(&self, show: &ShowInfo, take: &Take) -> bool {
-        let same = |m: &Made| m.take == take.number && m.recipe == self.movie_recipe(show, take);
-        self.info.movie.as_ref().is_some_and(same) && self.movie().is_file()
+    pub fn is_filmed_from(&self, show: &ShowInfo, take: &Take, format: Format) -> bool {
+        let same = |m: &Made| m.take == take.number && m.recipe == self.movie_recipe(show, take, format);
+        let made = match format {
+            Format::Full => &self.info.movie,
+            Format::Web => &self.info.web,
+        };
+        made.as_ref().is_some_and(same) && self.movie(format).is_file()
     }
 
-    pub fn movie_recipe(&self, show: &ShowInfo, take: &Take) -> String {
+    pub fn movie_recipe(&self, show: &ShowInfo, take: &Take, format: Format) -> String {
+        let kind = match format {
+            Format::Full => "1080p30 with names",
+            Format::Web => "720p30 with names",
+        };
         let names = (!show.nameless).then(|| take.cameras().iter().map(|(_, n)| show.person(n)).collect::<Vec<_>>());
-        hash(&format!("{:?}", ("1080p30 with names", self.recipe(show, take), &take.films, take.angles(), names)))
+        hash(&format!("{:?}", (kind, self.recipe(show, take), &take.films, take.angles(), names)))
     }
 
     /// Changes with anything that is heard or shown in the MP3.
@@ -477,8 +508,11 @@ impl Episode {
     }
 
     /// The finished file, whether it exists yet or not.
-    pub fn movie(&self) -> PathBuf {
-        self.export().with_extension("mp4")
+    pub fn movie(&self, format: Format) -> PathBuf {
+        self.export().with_extension(match format {
+            Format::Full => "mp4",
+            Format::Web => "web.mp4",
+        })
     }
 
     pub fn export(&self) -> PathBuf {

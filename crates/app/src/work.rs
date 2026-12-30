@@ -7,10 +7,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use anyhow::Context;
-use podbooth_camera::{HEIGHT, Label, Movie, Shot, WIDTH};
+use podbooth_camera::{HEIGHT, Label, Movie, Quality, Shot, WIDTH};
 use podbooth_codecs::{Chapter, Finished, Sound, Tags, after_cuts};
-use podbooth_core::{Caption, Clip, Episode, Published, SOUNDS, Scene, Show, Take, captions};
-use podbooth_publish::{FEED, Failure, Secret, Server, Trust, Upload, check_public, feed, upload};
+use podbooth_core::{Caption, Clip, Episode, Format, Published, PublishedVideo, SOUNDS, Scene, Show, Take, captions};
+use podbooth_publish::{FEED, Failure, Secret, Server, Trust, Upload, check_public, feed, greet, upload};
 
 use crate::cover::Cover;
 use crate::label::Pen;
@@ -82,11 +82,11 @@ pub fn finish(show: Show, episode: Episode, take: Take) -> Job<anyhow::Result<Fi
 }
 
 /// Makes the video, with the same sound as the MP3.
-pub fn film(show: Show, episode: Episode, take: Take) -> Job<anyhow::Result<Finished>> {
+pub fn film(show: Show, episode: Episode, take: Take, format: Format) -> Job<anyhow::Result<Finished>> {
     Job::start(move |progress| {
         let sound = Sound::new(&show, &episode, &take);
         // The system looks at the end of the name to tell what it is.
-        let (out, master) = (episode.movie(), episode.movie().with_extension("new.wav"));
+        let (out, master) = (episode.movie(format), episode.movie(format).with_extension("new.wav"));
         let (mastered, rate) = podbooth_codecs::master(&sound, &master, |p| progress(p * 0.4))?;
         let shots = shots(&take, &sound);
         let films = |films: &[usize]| films.iter().map(|i| &take.films[*i]).collect::<Vec<_>>();
@@ -97,7 +97,12 @@ pub fn film(show: Show, episode: Episode, take: Take) -> Job<anyhow::Result<Fini
         });
         let cover = &show.info.cover;
         let cover = if cover.is_empty() { None } else { Some(crate::cover::screen(&show.folder, cover, WIDTH, HEIGHT)?) };
-        let movie = Movie { sound: master.clone(), rate, seconds: mastered.seconds, shots: shots.collect(), cover, labels };
+        let quality = match format {
+            Format::Full => Quality::FULL,
+            Format::Web => Quality::WEB,
+        };
+        let (sound, seconds) = (master.clone(), mastered.seconds);
+        let movie = Movie { sound, rate, seconds, shots: shots.collect(), cover, labels, quality };
         let new = out.with_extension("mp4.new");
         let made = podbooth_camera::make(&movie, &new, &mut |p| progress(0.4 + p * 0.6));
         let _ = std::fs::remove_file(&master);
@@ -180,10 +185,12 @@ pub fn cover(folder: PathBuf, file: String) -> Job<anyhow::Result<Cover>> {
     Job::start(move |_| crate::cover::load(&folder, &file))
 }
 
-/// What came of an upload.
+/// What came of talking to the server.
 pub enum Sent {
-    /// The server confirmed everything. The text is about the public address.
-    Done(Published, Result<String, String>),
+    /// It lets us in. Nothing was sent yet.
+    Welcome,
+    /// The server confirmed everything. The addresses are what listeners can get, or the text says why not.
+    Done(Published, Result<Vec<String>, String>),
     Unknown {
         fingerprint: String,
     },
@@ -194,27 +201,47 @@ pub struct Shipment {
     pub show: Show,
     pub episode: Episode,
     pub seconds: f64,
+    /// With the video for the web, which has to be there.
+    pub video: bool,
     pub server: Server,
     pub secret: Secret,
     pub trust: Trust,
 }
 
-pub fn publish(work: Shipment) -> Job<Sent> {
-    Job::start(move |progress| match ship(work, progress) {
+fn answer(result: Result<Sent, Failure>) -> Sent {
+    match result {
         Ok(sent) => sent,
         Err(Failure::UnknownHost { fingerprint }) => Sent::Unknown { fingerprint },
         Err(Failure::Other(e)) => Sent::Failed(format!("{e:#}")),
-    })
+    }
+}
+
+/// Whether the server lets us in, before anything takes long.
+pub fn knock(server: Server, secret: Secret, trust: Trust) -> Job<Sent> {
+    Job::start(move |_| answer(greet(&server, &secret, &trust).map(|()| Sent::Welcome)))
+}
+
+pub fn publish(work: Shipment) -> Job<Sent> {
+    Job::start(move |progress| answer(ship(work, progress)))
 }
 
 fn ship(work: Shipment, progress: &mut dyn FnMut(f32) -> bool) -> Result<Sent, Failure> {
-    let Shipment { show, mut episode, seconds, server, secret, trust } = work;
+    let Shipment { show, mut episode, seconds, video, server, secret, trust } = work;
     let sound = episode.export();
     let name = sound.file_name().and_then(|n| n.to_str()).context("the episode has no file name")?.to_owned();
     let bytes = std::fs::metadata(&sound).context("the MP3 isn't there")?.len();
     // Publishing again replaces the file, but the episode keeps its date.
     let date = episode.info.published.as_ref().map_or_else(jiff::ZonedDateTime::now, |p| p.date.clone());
-    let done = Published { date, file: name.clone(), bytes, seconds: seconds.round() as u64 };
+    // On the server it needs no second ending.
+    let film = episode.movie(Format::Web);
+    let video = if video {
+        let bytes = std::fs::metadata(&film).context("the video isn't there")?.len();
+        let file = episode.movie(Format::Full).file_name().and_then(|n| n.to_str()).context("the video has no name")?.to_owned();
+        Some(PublishedVideo { file, bytes })
+    } else {
+        None
+    };
+    let done = Published { date, file: name.clone(), bytes, seconds: seconds.round() as u64, video: video.clone() };
     episode.info.published = Some(done.clone());
 
     let (mut all, problems) = show.episodes();
@@ -228,13 +255,20 @@ fn ship(work: Shipment, progress: &mut dyn FnMut(f32) -> bool) -> Result<Sent, F
 
     // The feed goes last, so it never names a file that isn't there yet.
     let mut files = vec![Upload { path: sound, name: name.clone(), mime: "audio/mpeg" }];
+    if let Some(video) = &video {
+        files.push(Upload { path: film, name: video.file.clone(), mime: "video/mp4" });
+    }
     if !show.info.cover.is_empty() {
         files.push(Upload { path: show.folder.join(&show.info.cover), name: show.info.cover.clone(), mime: "image/jpeg" });
     }
     files.push(Upload { path: xml, name: FEED.to_owned(), mime: "application/rss+xml" });
     upload(&server, &secret, &trust, &files, progress)?;
-    let url = server.public(&name);
-    let public = check_public(&url, bytes, server.authority.as_deref()).map(|()| url).map_err(|e| format!("{e:#}"));
+    let all = std::iter::once((&name, bytes)).chain(video.as_ref().map(|v| (&v.file, v.bytes)));
+    let public = all.map(|(name, bytes)| {
+        let url = server.public(name);
+        check_public(&url, bytes, server.authority.as_deref()).map(|()| url).map_err(|e| format!("{e:#}"))
+    });
+    let public = public.collect();
     Ok(Sent::Done(done, public))
 }
 

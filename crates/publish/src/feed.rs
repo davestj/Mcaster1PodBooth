@@ -26,7 +26,8 @@ fn text(s: &str) -> String {
 pub fn feed(show: &ShowInfo, episodes: &[Episode], server: &Server) -> String {
     let mut out = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\" \
-         xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\" xmlns:atom=\"http://www.w3.org/2005/Atom\">\n<channel>\n",
+         xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\" xmlns:atom=\"http://www.w3.org/2005/Atom\" \
+         xmlns:podcast=\"https://podcastindex.org/namespace/1.0\">\n<channel>\n",
     );
     let mut line = |depth: usize, tag: &str, value: &str| {
         if !value.trim().is_empty() {
@@ -67,6 +68,13 @@ pub fn feed(show: &ShowInfo, episodes: &[Episode], server: &Server) -> String {
         let _ = writeln!(out, "    <pubDate>{}</pubDate>", done.date.strftime("%a, %d %b %Y %H:%M:%S %z"));
         let url = text(&server.public(&done.file));
         let _ = writeln!(out, "    <enclosure url=\"{url}\" length=\"{}\" type=\"audio/mpeg\"/>", done.bytes);
+        if let Some(video) = &done.video {
+            // Apps that don't know this play the sound.
+            let url = text(&server.public(&video.file));
+            let _ =
+                writeln!(out, "    <podcast:alternateEnclosure type=\"video/mp4\" length=\"{}\" height=\"720\">", video.bytes);
+            let _ = writeln!(out, "      <podcast:source uri=\"{url}\"/>\n    </podcast:alternateEnclosure>");
+        }
         let _ = writeln!(out, "    <itunes:duration>{}</itunes:duration>", done.seconds);
         let _ = writeln!(out, "    <itunes:episode>{}</itunes:episode>", info.number);
         let _ = writeln!(out, "    <itunes:explicit>{explicit}</itunes:explicit>\n  </item>");

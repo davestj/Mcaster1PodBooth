@@ -179,6 +179,27 @@ pub struct Movie {
     /// For the time before the first and after the last, in the size of the video.
     pub cover: Option<Picture>,
     pub labels: Vec<Label>,
+    pub quality: Quality,
+}
+
+/// How the finished video is compressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Quality {
+    pub width: usize,
+    pub height: usize,
+    /// For each second of the picture and of the sound.
+    pub bits: u32,
+    pub sound_bits: u32,
+}
+
+impl Quality {
+    pub const FULL: Self = Self { width: WIDTH, height: HEIGHT, bits: 12_000_000, sound_bits: 192_000 };
+    pub const WEB: Self = Self { width: 1280, height: 720, bits: 2_500_000, sound_bits: 128_000 };
+
+    /// About how large a video becomes.
+    pub fn bytes(self, seconds: f64) -> u64 {
+        (seconds * f64::from(self.bits + self.sound_bits) / 8.0) as u64
+    }
 }
 
 /// A finished file.
