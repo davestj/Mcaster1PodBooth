@@ -380,7 +380,8 @@ mod tests {
                 "TAG:title=Pilot \u{2013} Größe",
                 "TAG:title=News & more",
                 "end_time=1.500000",
-                "duration=4.000000",
+                // Older ones count the padding too, and say 4.032.
+                "duration=4.0",
                 "TAG:track=7",
                 "channels=2",
             ] {

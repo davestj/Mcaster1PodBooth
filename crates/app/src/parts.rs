@@ -398,7 +398,8 @@ pub fn screen(ui: &mut Ui, screen: &mut Screen, at: f64, seen: bool, names: &[(S
     if let (Some((texture, ..)), Some(_)) = (&screen.shown, picture) {
         fill(ui, rect, texture);
     } else if let Some(why) = screen.problem(at) {
-        let label = eframe::egui::Label::new(RichText::new(why).size(theme::SMALL).color(theme::RED_TEXT)).wrap();
+        let label =
+            eframe::egui::Label::new(RichText::new(why).size(theme::SMALL).color(theme::RED_TEXT)).wrap().selectable(false);
         ui.put(rect.shrink(10.0), label);
     }
     if let Some((name, _)) = names.first() {
@@ -509,7 +510,9 @@ pub fn camera(ui: &mut Ui, eye: &mut Eye) {
     let Sight::On(camera) = &eye.sight else {
         match &eye.trouble {
             Some(why) => {
-                let label = eframe::egui::Label::new(RichText::new(why).size(theme::SMALL).color(theme::RED_TEXT)).wrap();
+                let label = eframe::egui::Label::new(RichText::new(why).size(theme::SMALL).color(theme::RED_TEXT))
+                    .wrap()
+                    .selectable(false);
                 ui.put(rect.shrink(10.0), label);
             }
             None => {

@@ -502,8 +502,9 @@ fn four_people_read_together() {
     type_in(&mut harness, "Title of the new episode", "Pilot");
     click(&mut harness, "Create episode");
     let info = &mut state(&mut harness).episodes[0].info;
-    info.script = "Person 1: Good evening.\nPerson 2: Hello from me too.\n".repeat(30);
-    info.scripts.insert("4".into(), "Only the fourth one reads this.\n".repeat(20));
+    // Short enough for one line in the font of any system.
+    info.script = "Person 1: Good evening.\nPerson 2: Hello.\n".repeat(30);
+    info.scripts.insert("4".into(), "Only for the fourth.\n".repeat(20));
     state(&mut harness).touch();
     click(&mut harness, "Record");
     click(&mut harness, "Teleprompter");
@@ -517,7 +518,7 @@ fn four_people_read_together() {
     let others = |s: &State, i: usize| look(s, i).lines.iter().filter(|l| l.other).count();
     let now = state(&mut harness);
     assert_eq!((others(now, 0), others(now, 1), others(now, 3)), (30, 30, 0));
-    assert!(look(now, 3).lines.iter().all(|l| l.words == "Only the fourth one reads this."));
+    assert!(look(now, 3).lines.iter().all(|l| l.words == "Only for the fourth."));
     // The same place in the text for all, whatever the size of their letters.
     now.prompter.step(20.0);
     let part = |s: &State, i: usize| look(s, i).scroll.now() / look(s, i).lines.len() as f64;
@@ -528,7 +529,7 @@ fn four_people_read_together() {
     click(&mut harness, "Remove Person 2");
     let now = state(&mut harness);
     assert_eq!(now.settings.prompter.people.iter().map(|p| p.id).collect::<Vec<_>>(), [1, 3, 4]);
-    assert!(look(now, 2).scroll.running() && look(now, 2).lines[0].words.starts_with("Only the fourth"));
+    assert!(look(now, 2).scroll.running() && look(now, 2).lines[0].words.starts_with("Only for the"));
     now.flush();
     drop(harness);
     let mut harness = window(&folder, 640.0, 480.0);

@@ -4,7 +4,7 @@
 
 # Mcaster1PodBooth
 
-**A podcast studio in one app: record, edit, publish. For macOS, Windows and Linux. Written in Rust.**
+**A studio for podcasts and video podcasts in one app: record, edit, publish. For macOS, Windows and Linux. Written in Rust.**
 
 [![Version](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdavestj%2FMcaster1PodBooth%2Fmain%2FCargo.toml&query=workspace.package.version&label=version&color=0ea5e9)](CHANGELOG.md)
 [![macOS](https://github.com/davestj/Mcaster1PodBooth/actions/workflows/macos.yml/badge.svg?branch=main)](https://github.com/davestj/Mcaster1PodBooth/actions/workflows/macos.yml)
@@ -18,6 +18,7 @@
 ![Linux](https://img.shields.io/badge/Linux-Ubuntu%20%7C%20Debian%20%28early%20test%29-0d2342?logo=linux&logoColor=white)
 ![Rust 1.95+](https://img.shields.io/badge/Rust-1.95%2B-0d2342?logo=rust&logoColor=white)
 ![Sound](https://img.shields.io/badge/sound-24--bit%20%7C%20stereo%20MP3%20%7C%20--16%20LUFS-0d2342)
+![Video](https://img.shields.io/badge/video-1080p%20MP4%20%28macOS%29-0d2342)
 ![Publishing](https://img.shields.io/badge/publishing-HTTPS%20%7C%20SFTP%20%7C%20SCP-0d2342?logo=rss&logoColor=white)
 
 [Website](https://mcaster1.com/mcaster1podbooth/) ·
@@ -26,7 +27,7 @@
 [Report a problem](https://github.com/davestj/Mcaster1PodBooth/issues)
 
 <img src="docs/images/record.jpg" width="900" alt="Recording: a 3D microphone in the booth, the clock, and a level for each microphone">
-<img src="docs/images/edit.jpg" width="900" alt="Editing: waveforms of host and guest with cuts, chapters, and controls for each voice">
+<img src="docs/images/edit.jpg" width="900" alt="Editing: three cameras, who is on screen when, and a waveform with chapters for each voice">
 
 </div>
 
@@ -39,12 +40,15 @@ every push. Keep copies of recordings that matter.
 |---|---|
 | **Plan** | Shows and episodes with notes and a cover picture, and the show's own music and sounds |
 | **Record** | A 24-bit file for each microphone, or a mixer as a stereo track; hear yourself; markers; a take survives a crash |
+| **Cameras** | Several at once on the Mac, an iPhone included, each in a file of its own, in step with the sound |
+| **Teleprompter** | For up to eight people: on a monitor, a TV over AirPlay, or any phone, tablet or browser by scanning a code |
 | **Soundboard** | Jingles on F1 to F12 while you record; they stay separate from the voices, so they can still be moved out |
 | **Edit** | Cut, trim, bring back, undo and zoom; your recordings are never changed |
+| **Video** | Choose who is seen, or let PodBooth follow who talks; up to four people side by side; names on screen; MP4 in 1080p |
 | **Voices** | Volume, place from left to right, noise removal, even loudness and less rumble, for each microphone |
 | **Music** | Intro, outro and background from MP3, M4A, WAV, AIFF, FLAC or OGG, which go down by themselves while someone talks |
 | **Finish** | Stereo MP3 at -16 LUFS with title, notes, cover and chapters inside |
-| **Publish** | Episode, cover and RSS feed by HTTPS PUT, SFTP or SCP, always encrypted; passwords stay in the system's keychain |
+| **Publish** | One click makes and sends the episode, a smaller video for the web, the cover and the RSS feed, by HTTPS PUT, SFTP or SCP; always encrypted; passwords stay in the system's keychain |
 
 ## Get it
 
@@ -83,6 +87,7 @@ that.
 | `podbooth-dsp` | Noise removal, even loudness, less rumble, music below voices |
 | `podbooth-codecs` | Recordings, mixing, music files, MP3 with tags and chapters |
 | `podbooth-audio` | Sound devices: recording, playing, hearing yourself |
+| `podbooth-camera` | Cameras, films and the finished video (macOS so far) |
 | `podbooth-publish` | RSS feed, HTTPS, SFTP, SCP |
 | `podbooth-scene` | The 3D booth and icons |
 | `podbooth-app` | The window |

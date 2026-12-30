@@ -1,6 +1,6 @@
 # What's new in Mcaster1PodBooth
 
-## Not released yet
+## 0.2.0-alpha - 2026-12-29
 
 - Cameras, on the Mac: record with several at once, an iPhone included. Switch them on in Record, give each a name, and they start and
   stop with the sound. Each writes a file of its own, which survives a crash up to the last second. If a camera fails, the sound goes
@@ -12,6 +12,7 @@
 - Publishing takes one click: PodBooth checks the server, makes the MP3 if it is missing or older than your last change, and sends
   everything. For a take with cameras it also makes and sends a smaller video in 720p, about 1.2 GB for an hour, and names it in the
   feed for podcast apps that play videos. One checkbox leaves the video out.
+- A click on a camera whose recording has a problem is no longer lost.
 - Names on screen: whoever appears in the video gets a name and a second line for a few seconds. Everyone shows up to four cameras
   together in one picture.
 - Smaller text, buttons, fields and icons, so more fits on the screen. Settings still makes everything larger, up to 200 percent.
