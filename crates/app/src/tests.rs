@@ -8,8 +8,7 @@ use egui_kittest::{Harness, kittest::Queryable};
 use podbooth_codecs::TakeWriter;
 use podbooth_core::Clip;
 
-use crate::state::{Mic, tracks};
-use crate::state::{Room, State};
+use crate::state::{Mic, Recorder, Room, State, tracks};
 use crate::window::View;
 
 fn folder(name: &str) -> PathBuf {
@@ -44,6 +43,20 @@ fn type_in(harness: &mut Harness<'static, Option<View>>, name: &str, text: &str)
 fn click(harness: &mut Harness<'static, Option<View>>, name: &str) {
     harness.get_by_label(name).click();
     harness.run_steps(4);
+}
+
+/// Opens the Record room and waits for the microphone. What is found there, or that there is none, moves everything below
+/// it, and a click in that moment would miss.
+fn open_record(harness: &mut Harness<'static, Option<View>>) {
+    click(harness, "Record");
+    for _ in 0..500 {
+        if !matches!(state(harness).recorder, Recorder::Off | Recorder::Opening) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        harness.run_steps(1);
+    }
+    harness.run_steps(2);
 }
 
 /// A take of two people, one of them interrupted by a crash.
@@ -408,7 +421,7 @@ fn the_teleprompter_rolls_and_keeps_its_place() {
     let script = "Good evening and welcome to the show. ".repeat(40);
     state(&mut harness).episodes[0].info.script = script.clone();
     state(&mut harness).touch();
-    click(&mut harness, "Record");
+    open_record(&mut harness);
     click(&mut harness, "Teleprompter");
     let board = state(&mut harness).prompter.seats[0].board.clone();
     let look = || crate::prompter::lock(&board).clone();
@@ -454,7 +467,7 @@ fn the_wizard_notices_a_new_screen() {
     type_in(&mut harness, "Name of the show", "Friday Night Talk");
     click(&mut harness, "Create show");
     state(&mut harness).prompter.screens = vec![screen(0, "Built-in", true)];
-    click(&mut harness, "Record");
+    open_record(&mut harness);
     click(&mut harness, "Teleprompter");
     click(&mut harness, "Connect a screen for Person 1");
     click(&mut harness, "A TV over Wi-Fi");
@@ -506,7 +519,7 @@ fn four_people_read_together() {
     info.script = "Person 1: Good evening.\nPerson 2: Hello.\n".repeat(30);
     info.scripts.insert("4".into(), "Only for the fourth.\n".repeat(20));
     state(&mut harness).touch();
-    click(&mut harness, "Record");
+    open_record(&mut harness);
     click(&mut harness, "Teleprompter");
     for _ in 0..3 {
         state(&mut harness).settings.prompter.add().unwrap();
