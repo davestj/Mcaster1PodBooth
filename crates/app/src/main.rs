@@ -12,6 +12,7 @@ mod prompter;
 mod rooms;
 mod screens;
 mod state;
+mod studio;
 #[cfg(test)]
 mod tests;
 mod theme;

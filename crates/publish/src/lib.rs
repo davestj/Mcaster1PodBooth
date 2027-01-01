@@ -7,7 +7,7 @@ mod https;
 mod ssh;
 
 pub use feed::feed;
-pub use https::{check_public, get};
+pub use https::{check_public, get, get_with};
 
 use std::fmt;
 use std::io::ErrorKind;

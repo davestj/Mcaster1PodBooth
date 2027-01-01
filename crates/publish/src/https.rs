@@ -106,7 +106,12 @@ pub fn upload(server: &Server, secret: &Secret, files: &[Upload], done: &mut usi
 
 /// A short text from a web address, and the code of the answer.
 pub fn get(url: &str) -> Result<(u16, String)> {
-    let mut response = agent(None, 0)?.get(url).call().with_context(|| format!("asking for {url}"))?;
+    get_with(url, &[])
+}
+
+pub fn get_with(url: &str, headers: &[(&str, &str)]) -> Result<(u16, String)> {
+    let request = headers.iter().fold(agent(None, 0)?.get(url), |r, (name, value)| r.header(*name, *value));
+    let mut response = request.call().with_context(|| format!("asking for {url}"))?;
     let status = response.status().as_u16();
     let text = response.body_mut().with_config().limit(1 << 18).read_to_string().context("reading the answer")?;
     Ok((status, text))

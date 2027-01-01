@@ -718,3 +718,27 @@ fn a_video_is_in_step_with_its_sound() {
     assert!(light[75] < 40 && (80..140).contains(&light[200]), "{} {}", light[75], light[200]);
     let _ = std::fs::remove_dir_all(folder);
 }
+
+#[test]
+fn the_web_server_starts_from_the_settings() {
+    let at = folder("studio");
+    let mut harness = window(&at, 1180.0, 760.0);
+    click(&mut harness, "Settings");
+    click(&mut harness, "Web server");
+    assert!(harness.query_by_label("Web server on").is_none(), "it needs a password first");
+    let field = harness.get_by_role_and_label(Role::PasswordInput, "Admin password");
+    field.focus();
+    field.type_text("a long enough one");
+    harness.run_steps(3);
+    click(&mut harness, "Save password");
+    click(&mut harness, "Web server on");
+    harness.get_by_label_contains("Running at http://localhost:");
+    let port = state(&mut harness).studio.port().unwrap();
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_ok());
+    click(&mut harness, "Web server on");
+    assert!(harness.query_by_label_contains("Running at").is_none());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err(), "it still runs");
+    drop(harness);
+    std::fs::remove_dir_all(at).unwrap();
+}

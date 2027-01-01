@@ -204,6 +204,10 @@ impl View {
         let readings = if self.state.prompter.on { self.state.readings() } else { Vec::new() };
         let on_air = self.state.recording();
         self.state.prompter.update(ctx, &self.state.settings.prompter, readings, on_air);
+        let title = |t: Option<&String>| t.cloned().unwrap_or_default();
+        let show = title(self.state.show().map(|s| &s.info.title));
+        let episode = title(self.state.episode().map(|e| &e.info.title));
+        self.state.studio.tell(&show, &episode, on_air);
         self.keys(ctx);
 
         let still = self.state.settings.still || ctx.global_style().animation_time == 0.0;
@@ -225,7 +229,12 @@ impl View {
     }
 
     fn keys(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() || self.state.question.is_some() || self.settings_open || self.state.wizard.is_some() {
+        if ctx.egui_wants_keyboard_input()
+            || self.state.question.is_some()
+            || self.settings_open
+            || self.state.studio.open
+            || self.state.wizard.is_some()
+        {
             return;
         }
         let pressed = |key| ctx.input(|i| i.key_pressed(key) && i.modifiers.is_none());
@@ -428,6 +437,7 @@ impl View {
         if let Some(done) = self.asking.as_ref().and_then(Job::poll) {
             (self.asking, self.release) = (None, Some(done.and_then(|r| r.map_err(|e| format!("{e:#}")))));
         }
+        self.state.studio.show(ui);
         if self.settings_open {
             let modal = Modal::new(Id::unique("settings")).show(ui.ctx(), |ui| {
                 ui.set_width(340.0);
@@ -444,6 +454,9 @@ impl View {
                 });
                 ui.checkbox(&mut settings.still, "Reduce motion");
                 ui.checkbox(&mut settings.plain, "Plain background");
+                if ui.button("Web server").clicked() {
+                    (self.settings_open, self.state.studio.open) = (false, true);
+                }
                 ui.add_space(4.0);
                 parts::dim(ui, format!("Shows are in {}", self.state.folder.display()));
                 ui.horizontal(|ui| {

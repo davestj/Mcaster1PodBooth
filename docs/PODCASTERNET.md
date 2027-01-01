@@ -1,7 +1,8 @@
 # PodCasterNet: networked podcasting
 
 Plan of 2026-12-31, approved by Dave the same day: the order, all features of TV studios below, the label for the AI, and a web server
-built into PodBooth. What is built stands in `CHANGELOG.md`.
+built into PodBooth. What is built stands in `CHANGELOG.md`; the web server
+is `crates/web`.
 
 Several PodBooths do one show together. One is the hostmaster and runs the show. The others are agents, each run by a person or by an
 AI co-host. Guests join from a web page, without installing anything. The goal is the experience of a TV studio.

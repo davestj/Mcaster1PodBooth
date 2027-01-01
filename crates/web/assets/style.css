@@ -1,0 +1,31 @@
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#0a1b33 linear-gradient(160deg,#123a6e,#0a1b33 55%);color:#e8f1fb;font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:.7rem;padding:.7rem 1.2rem;background:#0a1b33;border-bottom:2px solid #ffc42e}
+nav{display:flex;flex-wrap:wrap;gap:.3rem 1.1rem;align-items:center;margin-left:auto}
+nav form{margin:0}
+main{max-width:52rem;margin:0 auto;padding:1.2rem}
+h1{font-size:1.6rem;margin:.6rem 0 1rem}
+h2{font-size:1.1rem;margin:0 0 .8rem}
+h2 b{display:inline-block;width:1.7rem;height:1.7rem;line-height:1.7rem;margin-right:.4rem;border-radius:50%;text-align:center;background:#ffc42e;color:#0a1b33}
+section{background:#0d2342;border:1px solid #2a4a75;border-radius:14px;padding:1.2rem;margin:0 0 1rem}
+.narrow{max-width:26rem}
+a{color:#7cc8f5}
+label{display:block;margin:.3rem 0}
+input:not([type=radio]){display:block;width:100%;margin:.2rem 0 .8rem;padding:.6rem .7rem;font:inherit;color:#fff;background:#071528;border:1px solid #6d8bb0;border-radius:8px}
+fieldset{border:0;margin:.4rem 0 1rem;padding:0}
+legend{padding:0}
+button,.button{display:inline-block;padding:.55rem 1.1rem;font:inherit;font-weight:700;color:#0a1b33;background:#ffc42e;border:0;border-radius:8px;text-decoration:none;cursor:pointer}
+button.quiet{padding:0;font-weight:400;color:#7cc8f5;background:none;text-decoration:underline}
+:focus-visible{outline:3px solid #06b6d4;outline-offset:2px}
+pre{margin:.6rem 0;padding:.8rem;overflow-x:auto;background:#071528;border-radius:8px;font-size:.85rem}
+summary{cursor:pointer}
+dl{display:grid;grid-template-columns:9rem 1fr;gap:.6rem 1rem;margin:0}
+dt,.dim{color:#a9c1dc}
+dd{margin:0;overflow-wrap:anywhere}
+.air{padding:.1rem .6rem;border-radius:6px;background:#b91c1c;color:#fff;font-weight:700}
+.bad{padding:.6rem .8rem;border-left:4px solid #ef4444;background:#3a1220}
+.good{color:#6ee7a0}
+.found{list-style:none;padding:0}
+.found li{margin:.4rem 0;padding-left:.8rem;border-left:4px solid #22c55e;color:#e8f1fb}
+.found .wrong{border-color:#ef4444}
+@media(max-width:34rem){dl{grid-template-columns:1fr;gap:.1rem}dd{margin-bottom:.7rem}nav{margin-left:0;width:100%}}

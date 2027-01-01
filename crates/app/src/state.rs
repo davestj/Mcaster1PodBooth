@@ -17,6 +17,7 @@ use crate::cameras::{self, Cameras, Choice, Eye, Filming, Sight};
 use crate::cover::Cover;
 use crate::prompter::{self, Prompter, Reading};
 use crate::screens::{self, Screen};
+use crate::studio::Studio;
 use crate::wizard::Wizard;
 use crate::work::{self, Job, Sent, Shipment};
 
@@ -180,6 +181,7 @@ pub struct State {
     pub record_for: Option<f64>,
     pub prompter: Prompter,
     pub wizard: Option<Wizard>,
+    pub studio: Studio,
     pub cameras: Cameras,
     /// Height of what is below the booth in Record.
     pub desk: f32,
@@ -287,6 +289,7 @@ impl State {
             record_for: None,
             prompter: Prompter::default(),
             wizard: None,
+            studio: Studio::new(&folder),
             cameras: Cameras::default(),
             desk: 240.0,
             take: None,
@@ -317,7 +320,7 @@ impl State {
             public: None,
             folder,
         };
-        if let Some(problem) = problem {
+        if let Some(problem) = problem.or_else(|| state.studio.problem().map(str::to_owned)) {
             state.tell(problem, true);
         }
         let (shows, problems) = Show::all(&state.library());

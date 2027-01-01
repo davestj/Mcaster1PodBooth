@@ -1,5 +1,14 @@
 # What's new in Mcaster1PodBooth
 
+## 0.2.3-alpha - 2026-12-31
+
+- PodBooth is now a web server of its own, the first part of PodCasterNet. Switch it on in Settings, Web server. It takes a free port
+  from 8000 to 9999, keeps it, and speaks HTTP on this computer and HTTPS in your network, with a certificate that it makes itself.
+- Admin area in the browser of this computer, with a password.
+- Going public: a guide writes the settings for nginx, shows the commands for a free certificate from Let's Encrypt, and then tests
+  your public address step by step.
+- Guests and other PodBooths can't join yet. That comes next.
+
 ## 0.2.2-alpha - 2026-12-31
 
 - Publishing survives a broken connection. PodBooth connects again by itself and says so meanwhile. With SFTP it goes on where it was,
