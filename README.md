@@ -42,13 +42,15 @@ every push. Keep copies of recordings that matter.
 | **Record** | A 24-bit file for each microphone, or a mixer as a stereo track; hear yourself; markers; a take survives a crash |
 | **Cameras** | Several at once on the Mac, an iPhone included, each in a file of its own, in step with the sound |
 | **Teleprompter** | For up to eight people: on a monitor, a TV over AirPlay, or any phone, tablet or browser by scanning a code |
+| **PodCasterNet** | Several PodBooths in one show: the hostmaster finds the others on the Wi-Fi, and everyone reads their own script on their own computer. Growing step by step, see the [plan](docs/PODCASTERNET.md) |
 | **Soundboard** | Jingles on F1 to F12 while you record; they stay separate from the voices, so they can still be moved out |
 | **Edit** | Cut, trim, bring back, undo and zoom; your recordings are never changed |
 | **Video** | Choose who is seen, or let PodBooth follow who talks; up to four people side by side; names on screen; MP4 in 1080p |
 | **Voices** | Volume, place from left to right, noise removal, even loudness and less rumble, for each microphone |
 | **Music** | Intro, outro and background from MP3, M4A, WAV, AIFF, FLAC or OGG, which go down by themselves while someone talks |
 | **Finish** | Stereo MP3 at -16 LUFS with title, notes, cover and chapters inside |
-| **Publish** | One click makes and sends the episode, a smaller video for the web, the cover and the RSS feed, by HTTPS PUT, SFTP or SCP; always encrypted; passwords stay in the system's keychain |
+| **Publish** | One click makes and sends the episode, a smaller video for the web, the cover and the RSS feed, by HTTPS PUT, SFTP or SCP; always encrypted; goes on after a broken connection; passwords stay in the system's keychain |
+| **Web server** | Built in, with an admin area in the browser and a guide for nginx and Let's Encrypt |
 
 ## Get it
 
@@ -89,11 +91,13 @@ that.
 | `podbooth-audio` | Sound devices: recording, playing, hearing yourself |
 | `podbooth-camera` | Cameras, films and the finished video (macOS so far) |
 | `podbooth-publish` | RSS feed, HTTPS, SFTP, SCP |
+| `podbooth-web` | The web server, its admin area and the guide for nginx |
+| `podbooth-net` | PodCasterNet: finding, pairing and the connections between PodBooths |
 | `podbooth-scene` | The 3D booth and icons |
 | `podbooth-app` | The window |
 | `xtask` | Policy check, icons, packages |
 
-More in [docs](docs): [requirements](docs/REQUIREMENTS.md), [design](docs/DESIGN.md), [scope](docs/SCOPE.md), [plan](docs/PLAN.md).
+More in [docs](docs): [requirements](docs/REQUIREMENTS.md), [design](docs/DESIGN.md), [scope](docs/SCOPE.md), [plan](docs/PLAN.md), [PodCasterNet](docs/PODCASTERNET.md).
 
 Branding follows the MediaCast One press page: https://mediacast.one/press.php
 

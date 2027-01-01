@@ -63,6 +63,7 @@ pub fn run(options: Options) -> Result<(), String> {
             state.room = options.room.unwrap_or_default();
             state.forced_input = options.input;
             state.record_for = options.record;
+            state.booths.open = options.booths;
             state.wizard = options.wizard.map(|way| Wizard::new(&state, 0).at(&mut state, &way));
             let tell_address = options.prompter.as_deref() == Some("web");
             if let Some(screen) = options.prompter {
@@ -82,6 +83,7 @@ pub fn run(options: Options) -> Result<(), String> {
                 main: options.room.is_some(),
                 tell_address,
                 record: options.record,
+                wait: options.wait,
                 frames: 0,
                 start: Instant::now(),
                 failure,
@@ -101,6 +103,7 @@ struct App {
     /// Asked for on the command line.
     tell_address: bool,
     record: Option<f64>,
+    wait: f64,
     frames: u32,
     start: Instant,
     failure: Failure,
@@ -124,7 +127,7 @@ impl eframe::App for App {
         self.frames += 1;
         ctx.request_repaint();
         // With a recording, in the middle of it.
-        let wait = Duration::from_secs_f64(1.0 + self.record.unwrap_or(0.0) * 0.6);
+        let wait = Duration::from_secs_f64(1.0 + self.wait + self.record.unwrap_or(0.0) * 0.6);
         if self.frames > SETTLED
             && self.start.elapsed() > wait
             && let Some(path) = self.screenshot.take()
@@ -153,7 +156,8 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.view.ui(ui);
-        self.view.state.prompter.show(ui.ctx(), &self.view.state.settings.prompter);
+        let state = &self.view.state;
+        state.prompter.show(ui.ctx(), state.booths.guest.as_ref().unwrap_or(&state.settings.prompter));
     }
 
     fn on_exit(&mut self) {
@@ -179,6 +183,8 @@ pub struct View {
 impl View {
     pub fn new(ctx: &egui::Context, state: State) -> Result<Self, String> {
         theme::apply(ctx);
+        let wake = ctx.clone();
+        state.booths.net.on_change(move || wake.request_repaint());
         Ok(Self {
             state,
             icons: Icons::new()?,
@@ -201,13 +207,28 @@ impl View {
         self.icons.update(ctx);
         let seconds = ctx.input(|i| i.stable_dt).min(0.1);
         self.state.update(seconds);
-        let readings = if self.state.prompter.on { self.state.readings() } else { Vec::new() };
+        for news in self.state.booths.net.news() {
+            self.state.tell(news.text, news.bad);
+        }
         let on_air = self.state.recording();
-        self.state.prompter.update(ctx, &self.state.settings.prompter, readings, on_air);
+        self.state.booths.take(&mut self.state.prompter, &self.state.settings.prompter);
+        let given = self.state.booths.reading();
+        if let Some((_, _, test)) = &given {
+            self.state.prompter.names = *test;
+        }
+        let live = on_air || given.as_ref().is_some_and(|g| g.1);
+        let readings = match given {
+            Some((reading, ..)) => vec![reading],
+            None if self.state.prompter.on => self.state.readings(),
+            None => Vec::new(),
+        };
+        let settings = self.state.booths.guest.as_ref().unwrap_or(&self.state.settings.prompter);
+        self.state.prompter.update(ctx, settings, readings.clone(), live);
         let title = |t: Option<&String>| t.cloned().unwrap_or_default();
         let show = title(self.state.show().map(|s| &s.info.title));
         let episode = title(self.state.episode().map(|e| &e.info.title));
         self.state.studio.tell(&show, &episode, on_air);
+        self.state.booths.give(&self.state.prompter, &self.state.settings.prompter, &readings, (&show, &episode), on_air);
         self.keys(ctx);
 
         let still = self.state.settings.still || ctx.global_style().animation_time == 0.0;
@@ -233,6 +254,8 @@ impl View {
             || self.state.question.is_some()
             || self.settings_open
             || self.state.studio.open
+            || self.state.booths.open
+            || self.state.booths.net.pairing().is_some()
             || self.state.wizard.is_some()
         {
             return;
@@ -438,6 +461,7 @@ impl View {
             (self.asking, self.release) = (None, Some(done.and_then(|r| r.map_err(|e| format!("{e:#}")))));
         }
         self.state.studio.show(ui);
+        self.state.booths.show(ui, &mut self.state.settings.prompter);
         if self.settings_open {
             let modal = Modal::new(Id::unique("settings")).show(ui.ctx(), |ui| {
                 ui.set_width(340.0);
@@ -454,9 +478,14 @@ impl View {
                 });
                 ui.checkbox(&mut settings.still, "Reduce motion");
                 ui.checkbox(&mut settings.plain, "Plain background");
-                if ui.button("Web server").clicked() {
-                    (self.settings_open, self.state.studio.open) = (false, true);
-                }
+                ui.horizontal(|ui| {
+                    if ui.button("PodCasterNet").on_hover_text("Do a show with other PodBooths").clicked() {
+                        (self.settings_open, self.state.booths.open) = (false, true);
+                    }
+                    if ui.button("Web server").clicked() {
+                        (self.settings_open, self.state.studio.open) = (false, true);
+                    }
+                });
                 ui.add_space(4.0);
                 parts::dim(ui, format!("Shows are in {}", self.state.folder.display()));
                 ui.horizontal(|ui| {

@@ -74,8 +74,8 @@ pub fn upload(
         let session = connect(server, secret, trust).await?;
         for file in files.iter().skip(*done) {
             match server.method {
-                Method::Scp => scp(&session, server, file, count).await,
-                _ => sftp(&session, server, file, count).await,
+                Method::Scp => alive(&session, scp(&session, server, file, count)).await,
+                _ => alive(&session, sftp(&session, server, file, count)).await,
             }
             .with_context(|| format!("sending {}", file.name))?;
             *done += 1;
@@ -91,12 +91,16 @@ pub fn greet(server: &Server, secret: &Secret, trust: &Trust) -> Result<(), Fail
         let session = connect(server, secret, trust).await?;
         // With SCP there is no way to look around.
         if server.method == Method::Sftp {
-            let channel = session.channel_open_session().await?;
-            channel.request_subsystem(true, "sftp").await.context("the server offers no SFTP")?;
-            let sftp = SftpSession::new(channel.into_stream()).await.context("the server offers no SFTP")?;
-            let there = sftp.metadata(place(server, ".")).await;
-            there.with_context(|| format!("can't open the folder \"{}\" of the server", server.folder))?;
-            let _ = sftp.close().await;
+            let look = async {
+                let channel = session.channel_open_session().await?;
+                channel.request_subsystem(true, "sftp").await.context("the server offers no SFTP")?;
+                let sftp = SftpSession::new(channel.into_stream()).await.context("the server offers no SFTP")?;
+                let there = sftp.metadata(place(server, ".")).await;
+                there.with_context(|| format!("can't open the folder \"{}\" of the server", server.folder))?;
+                let _ = sftp.close().await;
+                Ok(())
+            };
+            alive(&session, look).await?;
         }
         let _ = session.disconnect(russh::Disconnect::ByApplication, "", "en").await;
         Ok(())
@@ -152,6 +156,22 @@ async fn connect(server: &Server, secret: &Secret, trust: &Trust) -> Result<Hand
         return Err(anyhow!("the server refused the user name or the {what}").into());
     }
     Ok(session)
+}
+
+/// Whoever waits for room to send isn't told by the library when the connection ends, and would wait forever. So we look.
+async fn alive<T>(session: &Handle<Client>, work: impl Future<Output = Result<T>>) -> Result<T> {
+    let gone = async {
+        while !session.is_closed() {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        // Mostly the work notices it too, and knows better what happened.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    };
+    tokio::select! {
+        biased;
+        result = work => result,
+        () = gone => Err(std::io::Error::new(ErrorKind::ConnectionReset, "the connection was lost").into()),
+    }
 }
 
 /// `~/` is where both ways begin anyway.

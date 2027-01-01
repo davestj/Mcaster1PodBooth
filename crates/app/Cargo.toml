@@ -24,6 +24,7 @@ podbooth-audio = { path = "../audio" }
 podbooth-camera = { path = "../camera" }
 podbooth-codecs = { path = "../codecs" }
 podbooth-core = { path = "../core" }
+podbooth-net = { path = "../net" }
 podbooth-publish = { path = "../publish" }
 podbooth-scene = { path = "../scene" }
 podbooth-web = { path = "../web" }

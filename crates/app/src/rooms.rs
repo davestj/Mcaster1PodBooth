@@ -217,12 +217,55 @@ fn library(ui: &mut Ui, state: &mut State) {
 }
 
 /// Shows the script on other screens, one for each person, and rolls it.
+/// The teleprompter while the hostmaster runs it. Only where it is shown is up to us.
+fn guest(ui: &mut Ui, state: &mut State) {
+    let Some(part) = state.booths.net.part() else { return };
+    ui.separator();
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut state.prompter.on, "Teleprompter").on_hover_text("Your script, from the hostmaster");
+        ui.label(RichText::new(format!("You are {}", part.desk.person)).font(theme::heavy(theme::BODY)).color(GREEN));
+        if part.lost {
+            ui.label(RichText::new(format!("No connection to {}. Your script goes on.", part.hostmaster)).color(GOLD));
+        } else {
+            dim(ui, format!("{} runs the script.", part.hostmaster));
+        }
+        if state.prompter.on {
+            dim(ui, format!("{} left", parts::time(state.prompter.left().ceil())));
+        }
+        let now = state.booths.guest.as_ref().and_then(|g| g.people.first()).map(|p| p.screen.clone()).unwrap_or_default();
+        let mut chosen = None;
+        let combo = ComboBox::from_id_salt("my screen").width(200.0).selected_text(now.clone()).show_ui(ui, |ui| {
+            let names =
+                [prompter::WINDOW, prompter::WEB].into_iter().chain(state.prompter.screens.iter().map(|s| s.name.as_str()));
+            for name in names {
+                if ui.selectable_label(now == name, name).clicked() {
+                    chosen = Some(name.to_owned());
+                }
+            }
+        });
+        combo.response.widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::ComboBox, true, "My screen"));
+        if let Some(screen) = chosen {
+            state.settings.prompter.seat(0, &screen);
+        }
+        if ui.button("Other PodBooths").clicked() {
+            state.booths.open = true;
+        }
+    });
+}
+
 fn teleprompter(ui: &mut Ui, state: &mut State) {
+    if state.booths.guest.is_some() {
+        return guest(ui, state);
+    }
     let words = state.readings().iter().any(|r| !r.script.trim().is_empty());
+    let booths = state.booths.paired();
     let (settings, prompter) = (&mut state.settings.prompter, &mut state.prompter);
     ui.separator();
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut prompter.on, "Teleprompter").on_hover_text("Shows the script of the episode, which you write in Plan");
+        if ui.button("Other PodBooths").on_hover_text("PodCasterNet: everyone reads on their own computer").clicked() {
+            state.booths.open = true;
+        }
         if !prompter.on {
             return;
         }
@@ -261,7 +304,12 @@ fn teleprompter(ui: &mut Ui, state: &mut State) {
                     .char_limit(30);
                 let words = format!("Name of person {}", i + 1);
                 ui.add(edit).widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::TextInput, true, &words));
-                let shown = if person.screen.is_empty() { "No screen yet" } else { &person.screen };
+                let booth = person.booth().map(|id| booths.iter().find(|b| b.id == id));
+                let shown = match booth {
+                    Some(booth) => booth.map_or("Another PodBooth", |b| &b.name),
+                    None if person.screen.is_empty() => "No screen yet",
+                    None => &person.screen,
+                };
                 let combo = ComboBox::from_id_salt("screen").width(200.0).selected_text(shown.to_owned()).show_ui(ui, |ui| {
                     let mut choice = |ui: &mut Ui, name: &str, about: String| {
                         if ui.selectable_label(person.screen == name, about).clicked() {
@@ -270,6 +318,9 @@ fn teleprompter(ui: &mut Ui, state: &mut State) {
                     };
                     for name in [prompter::WINDOW, prompter::WEB] {
                         choice(ui, name, name.to_owned());
+                    }
+                    for b in &booths {
+                        choice(ui, &format!("{}{}", prompter::BOOTH, b.id), format!("PodBooth  ·  {}", b.name));
                     }
                     for s in &prompter.screens {
                         let owner = taken.iter().enumerate().find(|(n, (screen, _))| *n != i && *screen == s.name);
@@ -305,6 +356,10 @@ fn teleprompter(ui: &mut Ui, state: &mut State) {
                 }
                 let Some(at) = prompter.seats.get(i) else { return };
                 let (text, color) = match &at.web {
+                    _ if let Some(booth) = booth => booth
+                        .map_or(("PodCasterNet is off, or that PodBooth was forgotten".to_owned(), GOLD), |b| {
+                            crate::booths::state(&b.link)
+                        }),
                     _ if at.closed => ("Closed".to_owned(), DIM),
                     Some(Ok(web)) if web.viewers() == 0 => ("Not opened yet: Connect shows the code".to_owned(), GOLD),
                     Some(Ok(web)) if web.viewers() == 1 => ("On one device".to_owned(), GREEN),

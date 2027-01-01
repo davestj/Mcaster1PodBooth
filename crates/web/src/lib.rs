@@ -18,6 +18,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
+pub use certificate::private;
 pub use proxy::{Finding, name as check_name};
 
 /// Where a free port is looked for.
@@ -148,7 +149,7 @@ impl Drop for Running {
 
 /// Opens the port from last time, or looks for a free one if there was none. A port that is taken is never changed
 /// silently, because nginx would then point to another program.
-fn open(port: u16, network: bool) -> Result<TcpListener> {
+pub fn open(port: u16, network: bool) -> Result<TcpListener> {
     let on = if network { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST };
     if port != 0 {
         ensure!(!answers(port), "another program uses port {port}. End it, or let PodBooth look for another port");

@@ -166,7 +166,10 @@ fn bundle(program: &Path, bundle: &Path) -> Result<()> {
         ("NSHumanReadableCopyright", "© 2026 David St. John. GPL-3.0-or-later"),
         ("NSMicrophoneUsageDescription", "PodBooth records your podcast with the microphone you choose."),
         ("NSCameraUsageDescription", "PodBooth records your podcast with the cameras you switch on."),
-        ("NSLocalNetworkUsageDescription", "PodBooth looks for TVs that can show your teleprompter."),
+        (
+            "NSLocalNetworkUsageDescription",
+            "PodBooth looks for TVs that can show your teleprompter, and for other PodBooths that do a show with you.",
+        ),
     ];
     let mut plist = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
@@ -176,7 +179,7 @@ fn bundle(program: &Path, bundle: &Path) -> Result<()> {
         plist += &format!("  <key>{key}</key><string>{value}</string>\n");
     }
     // What the search for TVs may listen to.
-    plist += "  <key>NSBonjourServices</key><array><string>_airplay._tcp</string></array>\n";
+    plist += "  <key>NSBonjourServices</key><array><string>_airplay._tcp</string><string>_podcasternet._tcp</string></array>\n";
     plist += "  <key>NSCameraUseContinuityCameraDeviceType</key><true/>\n";
     plist += "  <key>NSHighResolutionCapable</key><true/>\n</dict>\n</plist>\n";
     fs::write(contents.join("Info.plist"), plist)?;

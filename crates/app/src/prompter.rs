@@ -26,6 +26,8 @@ pub const READING: f32 = 0.36;
 /// Stand for what isn't a monitor, among the names of screens.
 pub const WEB: &str = "Phone, tablet or browser";
 pub const WINDOW: &str = "In a window";
+/// Before the key of another PodBooth, which shows the script there.
+pub const BOOTH: &str = "booth:";
 /// More people than anyone seats, and few enough for one computer to draw.
 pub const MOST: usize = 8;
 
@@ -67,6 +69,11 @@ impl Default for Person {
 }
 
 impl Person {
+    /// Which PodBooth they sit at, if it is another one.
+    pub fn booth(&self) -> Option<&str> {
+        self.screen.strip_prefix(BOOTH)
+    }
+
     fn new(id: u32) -> Self {
         Self { id, name: format!("Person {id}"), screen: String::new(), size: 5.5, mirror: false }
     }
@@ -300,6 +307,25 @@ impl Prompter {
             let mut board = lock(&seat.board);
             let at = if again { 0.0 } else { board.scroll.now() };
             board.move_to(at, run);
+        }
+    }
+
+    /// Where somebody is in their script, in seconds, and whether it rolls.
+    pub fn clock(&self, who: usize) -> Option<(f64, bool)> {
+        let scroll = lock(&self.seats.get(who)?.board).scroll;
+        let at = if scroll.rate > 0.0 { scroll.now() / scroll.rate } else { 0.0 };
+        Some((at, scroll.running()))
+    }
+
+    /// Goes where the clock of the hostmaster is, if it isn't there already.
+    pub fn follow(&self, seconds: f64, run: bool) {
+        for seat in &self.seats {
+            let mut board = lock(&seat.board);
+            let scroll = board.scroll;
+            let at = (seconds * scroll.rate).clamp(0.0, scroll.end);
+            if scroll.since.is_some() != run || (scroll.now() - at).abs() > scroll.rate * 0.1 {
+                board.move_to(at, run);
+            }
         }
     }
 

@@ -71,7 +71,7 @@ fn make(names: &[String], certificate: &Path, key: &Path) -> Result<()> {
 }
 
 /// Only for the user of this computer, from the first byte on.
-fn private(path: &Path, text: &str) -> Result<()> {
+pub fn private(path: &Path, text: &str) -> Result<()> {
     let _ = fs::remove_file(path);
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);

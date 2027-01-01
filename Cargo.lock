@@ -3650,7 +3650,7 @@ dependencies = [
 
 [[package]]
 name = "podbooth-app"
-version = "0.2.3-alpha"
+version = "0.2.4-alpha"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -3668,6 +3668,7 @@ dependencies = [
  "podbooth-camera",
  "podbooth-codecs",
  "podbooth-core",
+ "podbooth-net",
  "podbooth-publish",
  "podbooth-scene",
  "podbooth-web",
@@ -3680,7 +3681,7 @@ dependencies = [
 
 [[package]]
 name = "podbooth-audio"
-version = "0.2.3-alpha"
+version = "0.2.4-alpha"
 dependencies = [
  "anyhow",
  "cpal",
@@ -3691,7 +3692,7 @@ dependencies = [
 
 [[package]]
 name = "podbooth-camera"
-version = "0.2.3-alpha"
+version = "0.2.4-alpha"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
@@ -3706,7 +3707,7 @@ dependencies = [
 
 [[package]]
 name = "podbooth-codecs"
-version = "0.2.3-alpha"
+version = "0.2.4-alpha"
 dependencies = [
  "anyhow",
  "ebur128",
@@ -3718,7 +3719,7 @@ dependencies = [
 
 [[package]]
 name = "podbooth-core"
-version = "0.2.3-alpha"
+version = "0.2.4-alpha"
 dependencies = [
  "anyhow",
  "jiff",
@@ -3728,15 +3729,33 @@ dependencies = [
 
 [[package]]
 name = "podbooth-dsp"
-version = "0.2.3-alpha"
+version = "0.2.4-alpha"
 dependencies = [
  "podbooth-core",
  "realfft",
 ]
 
 [[package]]
+name = "podbooth-net"
+version = "0.2.4-alpha"
+dependencies = [
+ "anyhow",
+ "gethostname",
+ "mdns-sd",
+ "podbooth-core",
+ "podbooth-web",
+ "rcgen",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
 name = "podbooth-publish"
-version = "0.2.3-alpha"
+version = "0.2.4-alpha"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3754,7 +3773,7 @@ dependencies = [
 
 [[package]]
 name = "podbooth-scene"
-version = "0.2.3-alpha"
+version = "0.2.4-alpha"
 dependencies = [
  "eframe",
  "image",
@@ -3763,7 +3782,7 @@ dependencies = [
 
 [[package]]
 name = "podbooth-web"
-version = "0.2.3-alpha"
+version = "0.2.4-alpha"
 dependencies = [
  "anyhow",
  "axum",
@@ -6350,7 +6369,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.2.3-alpha"
+version = "0.2.4-alpha"
 dependencies = [
  "serde_json",
 ]

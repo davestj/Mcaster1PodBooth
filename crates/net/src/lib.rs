@@ -1,0 +1,502 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! PodCasterNet: several PodBooths do one show. The hostmaster finds the others, and each gets its person and script.
+#![forbid(unsafe_code)]
+
+mod find;
+mod key;
+mod talk;
+mod wire;
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
+
+const FILE: &str = "net.toml";
+/// Letters in the name of a booth.
+pub const LONGEST: usize = 40;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// Runs the show. Connects to the others.
+    Hostmaster,
+    /// Waits for the hostmaster.
+    #[default]
+    Cohost,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub on: bool,
+    /// What others see in their list.
+    pub name: String,
+    pub role: Role,
+    /// 0 until one was found or chosen.
+    pub port: u16,
+    /// Stays inside this computer, for trying it out with two of them.
+    pub here: bool,
+    /// Whose numbers were compared.
+    pub peers: Vec<Peer>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        let host = gethostname::gethostname().to_string_lossy().into_owned();
+        let name = tidy(&host.split('.').next().unwrap_or_default().replace('-', " "));
+        let name = if name.is_empty() { "PodBooth".to_owned() } else { name };
+        Self { on: false, name, role: Role::default(), port: 0, here: false, peers: Vec::new() }
+    }
+}
+
+/// A booth that we know by its key.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Peer {
+    pub id: String,
+    pub name: String,
+    /// Where it was last.
+    pub address: Option<SocketAddr>,
+}
+
+/// What one person gets from the hostmaster.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Desk {
+    pub show: String,
+    pub episode: String,
+    /// Who sits there.
+    pub person: String,
+    /// While the teleprompter is on.
+    pub script: Option<String>,
+    /// Everyone in the show, as the script names them.
+    pub all: Vec<String>,
+    /// Words in a minute.
+    pub speed: f32,
+    /// Size of the letters, in percent of the width.
+    pub size: f32,
+    pub mirror: bool,
+    pub on_air: bool,
+    /// The screen tells whose it is.
+    pub test: bool,
+}
+
+/// Where the script is, as a clock that runs by itself.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Roll {
+    at: f64,
+    pub run: bool,
+    since: Instant,
+}
+
+impl Roll {
+    pub fn new(at: f64, run: bool) -> Self {
+        Self { at: if at.is_finite() { at.max(0.0) } else { 0.0 }, run, since: Instant::now() }
+    }
+
+    /// Seconds into the script.
+    pub fn now(&self) -> f64 {
+        self.at + if self.run { self.since.elapsed().as_secs_f64() } else { 0.0 }
+    }
+
+    /// The same clock, apart from rounding.
+    fn agrees(&self, other: &Self) -> bool {
+        self.run == other.run && (self.now() - other.now()).abs() < 0.05
+    }
+}
+
+/// How a booth is doing, for the hostmaster.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Link {
+    New,
+    /// The other one is a hostmaster too.
+    Hostmaster,
+    Connecting,
+    Connected,
+    /// Known, but not connected. Tries again by itself.
+    Away(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Booth {
+    pub id: String,
+    pub name: String,
+    pub link: Link,
+    pub paired: bool,
+}
+
+/// Two people look at the same number.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pairing {
+    pub name: String,
+    pub code: String,
+    /// We said yes, and wait for the other one.
+    pub answered: bool,
+}
+
+/// What a co-host was given.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    pub hostmaster: String,
+    /// The script goes on meanwhile.
+    pub lost: bool,
+    pub desk: Desk,
+    pub roll: Roll,
+}
+
+pub struct News {
+    pub text: String,
+    pub bad: bool,
+}
+
+struct Found {
+    full: String,
+    name: String,
+    hostmaster: bool,
+    addresses: Vec<SocketAddr>,
+}
+
+/// A question to the person here.
+struct Ask {
+    pairing: Pairing,
+    answer: Option<bool>,
+}
+
+type Wake = Box<dyn Fn() + Send + Sync>;
+
+struct Inner {
+    folder: PathBuf,
+    me: String,
+    config: Arc<Mutex<Config>>,
+    found: Mutex<BTreeMap<String, Found>>,
+    links: Mutex<BTreeMap<String, Link>>,
+    desks: Mutex<BTreeMap<String, (Desk, Roll)>>,
+    ask: Mutex<Option<Ask>>,
+    /// When pairing last failed. No more questions for a while then.
+    quiet: Mutex<Option<Instant>>,
+    part: Mutex<Option<Part>>,
+    /// Which hostmaster we are connected with, and the number of that connection.
+    host: Mutex<Option<(String, u64)>>,
+    news: Mutex<Vec<News>>,
+    wake: Arc<Mutex<Option<Wake>>>,
+    /// Rises with everything that a connection may have to look at.
+    bell: watch::Sender<u64>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Names come from others, so they are only letters, and not too many.
+fn tidy(name: &str) -> String {
+    name.trim().chars().filter(|c| !c.is_control()).take(LONGEST).collect()
+}
+
+fn save(folder: &Path, config: &Mutex<Config>, change: impl FnOnce(&mut Config)) -> Result<()> {
+    let mut config = lock(config);
+    let mut new = config.clone();
+    change(&mut new);
+    if new != *config {
+        std::fs::create_dir_all(folder).with_context(|| format!("making {}", folder.display()))?;
+        podbooth_core::save(&folder.join(FILE), &new)?;
+        *config = new;
+    }
+    Ok(())
+}
+
+impl Inner {
+    fn config(&self) -> Config {
+        lock(&self.config).clone()
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Config)) -> Result<()> {
+        save(&self.folder, &self.config, change)
+    }
+
+    fn knows(&self, id: &str) -> bool {
+        lock(&self.config).peers.iter().any(|p| p.id == id)
+    }
+
+    fn changed(&self) {
+        self.bell.send_modify(|n| *n += 1);
+        if let Some(wake) = &*lock(&self.wake) {
+            wake();
+        }
+    }
+
+    fn tell(&self, text: String, bad: bool) {
+        lock(&self.news).push(News { text, bad });
+        self.changed();
+    }
+
+    fn link(&self, id: &str, link: Link) {
+        lock(&self.links).insert(id.to_owned(), link);
+        self.changed();
+    }
+}
+
+struct Running {
+    port: u16,
+    inner: Arc<Inner>,
+    runtime: Option<tokio::runtime::Runtime>,
+    _finder: Option<find::Finder>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
+    }
+}
+
+/// PodCasterNet as the window uses it.
+pub struct Net {
+    folder: PathBuf,
+    config: Arc<Mutex<Config>>,
+    wake: Arc<Mutex<Option<Wake>>>,
+    /// Stays inside this computer.
+    here: bool,
+    running: Option<Running>,
+    pub problem: Option<String>,
+}
+
+impl Net {
+    /// Goes on if it was on last time.
+    pub fn new(folder: &Path, here: bool) -> Self {
+        let file = folder.join(FILE);
+        let (config, problem) = match file.exists().then(|| podbooth_core::load::<Config>(&file)) {
+            Some(Ok(config)) => (config, None),
+            Some(Err(e)) => (Config::default(), Some(format!("{e:#}"))),
+            None => (Config::default(), None),
+        };
+        let (on, here) = (config.on, here || config.here);
+        let config = Arc::new(Mutex::new(config));
+        let mut net = Self { folder: folder.to_owned(), config, wake: Arc::default(), here, running: None, problem };
+        if on {
+            net.restart();
+        }
+        net
+    }
+
+    /// Called from other threads when there is something new to show.
+    pub fn on_change(&self, wake: impl Fn() + Send + Sync + 'static) {
+        *lock(&self.wake) = Some(Box::new(wake));
+    }
+
+    pub fn config(&self) -> Config {
+        lock(&self.config).clone()
+    }
+
+    pub fn port(&self) -> Option<u16> {
+        self.running.as_ref().map(|r| r.port)
+    }
+
+    /// Saves, and starts again with what is new.
+    pub fn set(&mut self, change: impl FnOnce(&mut Config)) {
+        let changed = save(&self.folder, &self.config, |c| {
+            change(c);
+            c.name = tidy(&c.name);
+            if c.name.is_empty() {
+                c.name = Config::default().name;
+            }
+        });
+        match changed {
+            Ok(()) => self.restart(),
+            Err(e) => self.problem = Some(format!("{e:#}")),
+        }
+    }
+
+    pub fn restart(&mut self) {
+        // The old one has to give back its port first.
+        (self.running, self.problem) = (None, None);
+        if self.config().on {
+            match self.start() {
+                Ok(running) => self.running = Some(running),
+                Err(e) => self.problem = Some(format!("PodCasterNet can't start: {e:#}")),
+            }
+        }
+    }
+
+    fn start(&self) -> Result<Running> {
+        std::fs::create_dir_all(&self.folder).with_context(|| format!("making {}", self.folder.display()))?;
+        let key = key::Key::load(&self.folder)?;
+        let listener = podbooth_web::open(self.config().port, !self.here)?;
+        listener.set_nonblocking(true)?;
+        let port = listener.local_addr()?.port();
+        let inner = Arc::new(Inner {
+            folder: self.folder.clone(),
+            me: key.id.clone(),
+            config: self.config.clone(),
+            found: Mutex::default(),
+            links: Mutex::default(),
+            desks: Mutex::default(),
+            ask: Mutex::default(),
+            quiet: Mutex::default(),
+            part: Mutex::default(),
+            host: Mutex::default(),
+            news: Mutex::default(),
+            wake: self.wake.clone(),
+            bell: watch::Sender::new(0),
+        });
+        inner.change(|c| c.port = port)?;
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+        {
+            let _inside = runtime.enter();
+            let listener = tokio::net::TcpListener::from_std(listener)?;
+            let talk = talk::Talk::new(inner.clone(), &key);
+            match inner.config().role {
+                Role::Cohost => drop(runtime.spawn(talk.wait(listener))),
+                // Keeps the port open only to tell others that a show has one hostmaster.
+                Role::Hostmaster => {
+                    runtime.spawn(talk.clone().wait(listener));
+                    runtime.spawn(talk.keep());
+                }
+            }
+        }
+        // Without it an address can still be typed in.
+        let finder = find::Finder::start(&inner, port, self.here);
+        if let Err(e) = &finder {
+            inner.tell(format!("PodBooth can't look for others in this network: {e:#}"), true);
+        }
+        Ok(Running { port, inner, runtime: Some(runtime), _finder: finder.ok() })
+    }
+
+    fn inner(&self) -> Option<&Arc<Inner>> {
+        self.running.as_ref().map(|r| &r.inner)
+    }
+
+    /// Forgets what was found, and listens anew.
+    pub fn scan(&mut self) {
+        if let Some(running) = &mut self.running {
+            lock(&running.inner.found).clear();
+            running._finder = None;
+            match find::Finder::start(&running.inner, running.port, self.here) {
+                Ok(finder) => running._finder = Some(finder),
+                Err(e) => running.inner.tell(format!("PodBooth can't look for others in this network: {e:#}"), true),
+            }
+        }
+    }
+
+    /// Known ones first, then by name.
+    pub fn booths(&self) -> Vec<Booth> {
+        let Some(inner) = self.inner() else { return Vec::new() };
+        let (peers, found, links) = (self.config().peers, lock(&inner.found), lock(&inner.links));
+        let mut all: Vec<Booth> = peers
+            .iter()
+            .map(|p| Booth {
+                id: p.id.clone(),
+                name: found.get(&p.id).map_or(&p.name, |f| &f.name).clone(),
+                link: match links.get(&p.id) {
+                    _ if found.get(&p.id).is_some_and(|f| f.hostmaster) => Link::Hostmaster,
+                    Some(link) => link.clone(),
+                    None => Link::Connecting,
+                },
+                paired: true,
+            })
+            .collect();
+        all.extend(found.iter().filter(|(id, _)| peers.iter().all(|p| p.id != **id)).map(|(id, f)| Booth {
+            id: id.clone(),
+            name: f.name.clone(),
+            link: if f.hostmaster { Link::Hostmaster } else { links.get(id).cloned().unwrap_or(Link::New) },
+            paired: false,
+        }));
+        all.sort_by_key(|b| (!b.paired, b.name.to_lowercase(), b.id.clone()));
+        all
+    }
+
+    /// Begins to pair with a booth from the list.
+    pub fn connect(&self, id: &str) {
+        let Some(running) = &self.running else { return };
+        let addresses = lock(&running.inner.found).get(id).map(|f| f.addresses.clone());
+        let known = || running.inner.config().peers.into_iter().find(|p| p.id == id)?.address.map(|a| vec![a]);
+        if let Some(addresses) = addresses.or_else(known) {
+            self.pair(addresses, Some(id.to_owned()));
+        }
+    }
+
+    /// Begins to pair with whoever answers there, such as `192.168.1.20:8001`.
+    pub fn connect_to(&self, address: &str) -> Result<()> {
+        let address =
+            address.trim().parse().context("An address looks like 192.168.1.20:8001. The other PodBooth shows its own")?;
+        self.pair(vec![address], None);
+        Ok(())
+    }
+
+    fn pair(&self, addresses: Vec<SocketAddr>, id: Option<String>) {
+        if let Some(running) = &self.running
+            && let Some(runtime) = &running.runtime
+            && let Ok(key) = key::Key::load(&self.folder)
+        {
+            runtime.spawn(talk::Talk::new(running.inner.clone(), &key).pair(addresses, id));
+        }
+    }
+
+    pub fn pairing(&self) -> Option<Pairing> {
+        lock(&self.inner()?.ask).as_ref().map(|a| a.pairing.clone())
+    }
+
+    /// Whether both screens show the same number.
+    pub fn answer(&self, same: bool) {
+        let Some(inner) = self.inner() else { return };
+        if let Some(ask) = &mut *lock(&inner.ask) {
+            (ask.answer, ask.pairing.answered) = (Some(same), true);
+        }
+        inner.changed();
+    }
+
+    pub fn forget(&self, id: &str) {
+        let Some(inner) = self.inner() else { return };
+        if let Err(e) = inner.change(|c| c.peers.retain(|p| p.id != id)) {
+            inner.tell(format!("{e:#}"), true);
+        }
+        lock(&inner.links).remove(id);
+        inner.changed();
+    }
+
+    /// Who reads what, for all booths with a person. The connections send only what is new.
+    pub fn share(&self, desks: Vec<(String, Desk, Roll)>) {
+        let Some(inner) = self.inner() else { return };
+        let mut now = lock(&inner.desks);
+        let mut new: BTreeMap<_, _> = desks.into_iter().map(|(id, desk, roll)| (id, (desk, roll))).collect();
+        for (id, (_, roll)) in &mut new {
+            if let Some((_, old)) = now.get(id).filter(|(_, old)| old.agrees(roll)) {
+                *roll = *old;
+            }
+        }
+        if *now != new {
+            *now = new;
+            drop(now);
+            // Without waking the window, which is where this comes from.
+            inner.bell.send_modify(|n| *n += 1);
+        }
+    }
+
+    /// What we were given, as a co-host.
+    pub fn part(&self) -> Option<Part> {
+        lock(&self.inner()?.part).clone()
+    }
+
+    /// Which hostmaster is connected at the moment.
+    pub fn hostmaster(&self) -> Option<String> {
+        let id = lock(&self.inner()?.host).as_ref()?.0.clone();
+        self.config().peers.into_iter().find(|p| p.id == id).map(|p| p.name)
+    }
+
+    pub fn leave(&self) {
+        if let Some(inner) = self.inner() {
+            *lock(&inner.part) = None;
+            inner.changed();
+        }
+    }
+
+    pub fn news(&self) -> Vec<News> {
+        self.inner().map(|i| std::mem::take(&mut *lock(&i.news))).unwrap_or_default()
+    }
+}

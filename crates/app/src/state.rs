@@ -13,6 +13,7 @@ use podbooth_core::{Clip, Cue, Episode, Film, Format, Made, Marker, Show, ShowIn
 use podbooth_publish::{Secret, Server, Trust};
 use serde::{Deserialize, Serialize};
 
+use crate::booths::Booths;
 use crate::cameras::{self, Cameras, Choice, Eye, Filming, Sight};
 use crate::cover::Cover;
 use crate::prompter::{self, Prompter, Reading};
@@ -182,6 +183,7 @@ pub struct State {
     pub prompter: Prompter,
     pub wizard: Option<Wizard>,
     pub studio: Studio,
+    pub booths: Booths,
     pub cameras: Cameras,
     /// Height of what is below the booth in Record.
     pub desk: f32,
@@ -290,6 +292,7 @@ impl State {
             prompter: Prompter::default(),
             wizard: None,
             studio: Studio::new(&folder),
+            booths: Booths::new(&folder),
             cameras: Cameras::default(),
             desk: 240.0,
             take: None,
@@ -320,7 +323,9 @@ impl State {
             public: None,
             folder,
         };
-        if let Some(problem) = problem.or_else(|| state.studio.problem().map(str::to_owned)) {
+        if let Some(problem) =
+            problem.or_else(|| state.studio.problem().map(str::to_owned)).or_else(|| state.booths.net.problem.clone())
+        {
             state.tell(problem, true);
         }
         let (shows, problems) = Show::all(&state.library());

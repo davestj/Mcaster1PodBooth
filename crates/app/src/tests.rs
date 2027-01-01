@@ -742,3 +742,82 @@ fn the_web_server_starts_from_the_settings() {
     drop(harness);
     std::fs::remove_dir_all(at).unwrap();
 }
+
+/// Runs both windows until something is true.
+fn until(what: &str, both: &mut [&mut Harness<'static, Option<View>>; 2], mut look: impl FnMut(&mut State, &mut State) -> bool) {
+    for _ in 0..600 {
+        let [a, b] = both;
+        a.run_steps(1);
+        b.run_steps(1);
+        if look(state(a), state(b)) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("never happened: {what}");
+}
+
+#[test]
+fn a_cohost_reads_on_their_own_podbooth() {
+    use crate::prompter::{BOOTH, WINDOW};
+    let (here, there) = (folder("host"), folder("cohost"));
+    let (mut host, mut alex) = (window(&here, 1180.0, 760.0), window(&there, 1180.0, 760.0));
+    type_in(&mut host, "Name of the show", "Friday Night Talk");
+    click(&mut host, "Create show");
+    type_in(&mut host, "Title of the new episode", "Pilot");
+    click(&mut host, "Create episode");
+    for (w, name, role) in [(&mut host, "Main studio", "I am the hostmaster"), (&mut alex, "Laptop of Alex", "I am a co-host")] {
+        click(w, "Settings");
+        click(w, "PodCasterNet");
+        state(w).booths.net.set(|c| c.name = name.into());
+        click(w, role);
+        click(w, "PodCasterNet on");
+        assert_eq!(state(w).booths.net.problem, None);
+    }
+    let port = state(&mut alex).booths.net.port().unwrap();
+    state(&mut host).booths.net.connect_to(&format!("127.0.0.1:{port}")).unwrap();
+    until("both ask", &mut [&mut host, &mut alex], |a, b| a.booths.net.pairing().is_some() && b.booths.net.pairing().is_some());
+    let code = state(&mut host).booths.net.pairing().unwrap().code;
+    for w in [&mut host, &mut alex] {
+        w.run_steps(3);
+        w.get_by_label(&code);
+        click(w, "Same number");
+    }
+    until("they know each other", &mut [&mut host, &mut alex], |a, b| {
+        a.booths.paired().len() == 1 && b.booths.net.hostmaster().is_some()
+    });
+    host.run_steps(3);
+    host.get_by_label("Laptop of Alex");
+    click(&mut host, "Who sits at Laptop of Alex");
+    click(&mut host, "Someone new");
+    let people = state(&mut host).settings.prompter.people.clone();
+    assert_eq!((people.len(), people[0].screen.as_str(), people[1].screen.starts_with(BOOTH)), (2, WINDOW, true));
+    until("Alex knows who they are", &mut [&mut host, &mut alex], |_, b| {
+        b.booths.net.part().is_some_and(|p| p.desk.person == "Person 2")
+    });
+    alex.run_steps(3);
+    alex.get_by_label_contains("You are Person 2");
+
+    // The script arrives when the teleprompter is turned on, opens by itself, and rolls along.
+    let script = "Person 1: Good evening.\nPerson 2: Hello from my own computer.\n".repeat(40);
+    state(&mut host).episodes[0].info.script = script;
+    state(&mut host).prompter.on = true;
+    until("the script is there", &mut [&mut host, &mut alex], |_, b| b.prompter.on && b.prompter.left() > 1.0);
+    let lines = crate::prompter::lock(&state(&mut alex).prompter.seats[0].board).lines.clone();
+    assert!(lines[0].other && !lines[1].other, "{:?}", &lines[..2]);
+    state(&mut host).prompter.play(true);
+    state(&mut host).prompter.step(8.0);
+    until("both are at the same place", &mut [&mut host, &mut alex], |a, b| {
+        let (a, b) = (a.prompter.clock(1).unwrap(), b.prompter.clock(0).unwrap());
+        a.1 && b.1 && a.0 > 1.0 && (a.0 - b.0).abs() < 0.2
+    });
+    // Alex's own settings stay as they were, and it ends with the hostmaster's.
+    assert_eq!(state(&mut alex).settings.prompter.people.len(), 1);
+    assert_eq!(state(&mut alex).settings.prompter.people[0].name, "Person 1");
+    state(&mut host).prompter.on = false;
+    until("it is closed again", &mut [&mut host, &mut alex], |_, b| !b.prompter.on && b.booths.guest.is_none());
+    drop((host, alex));
+    for at in [here, there] {
+        std::fs::remove_dir_all(at).unwrap();
+    }
+}

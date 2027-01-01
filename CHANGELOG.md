@@ -1,5 +1,19 @@
 # What's new in Mcaster1PodBooth
 
+## 0.2.4-alpha - 2026-12-31
+
+- PodCasterNet: several PodBooths do one show. Open it in Settings, or with "Other PodBooths" beside the teleprompter. One is the
+  hostmaster, the others are co-hosts.
+- The hostmaster's list shows every PodBooth in the network that has PodCasterNet on. Where a network doesn't allow that, type the
+  address that the other one shows.
+- Connecting two takes two people: both screens show the same six digits, and both confirm. After that they know each other by their
+  keys, everything between them is encrypted, and they connect by themselves.
+- The hostmaster chooses who sits at which PodBooth. That person's script opens there by itself and rolls with everyone else's, with
+  their letter size, the red light while recording, and their own choice of screen.
+- If the connection breaks, the script goes on, and PodBooth connects again.
+- Chat, and recording on all PodBooths together, come next. Each PodBooth still records for itself.
+- Fixed: when a connection broke at an unlucky moment, publishing with SFTP or SCP could wait forever instead of connecting again.
+
 ## 0.2.3-alpha - 2026-12-31
 
 - PodBooth is now a web server of its own, the first part of PodCasterNet. Switch it on in Settings, Web server. It takes a free port

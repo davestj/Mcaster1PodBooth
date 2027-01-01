@@ -2,7 +2,7 @@
 
 Plan of 2026-12-31, approved by Dave the same day: the order, all features of TV studios below, the label for the AI, and a web server
 built into PodBooth. What is built stands in `CHANGELOG.md`; the web server
-is `crates/web`.
+is `crates/web`, and the connections between PodBooths are `crates/net`.
 
 Several PodBooths do one show together. One is the hostmaster and runs the show. The others are agents, each run by a person or by an
 AI co-host. Guests join from a web page, without installing anything. The goal is the experience of a TV studio.
@@ -26,7 +26,8 @@ agent. Two hostmasters in one show are refused.
 - "Scan" lists what it hears: name of the booth, who sits there, version, free or taken. It does not probe other devices.
 - Port: chosen by PodBooth itself, see below, or set by hand. The announcement carries it, so nobody has to know it.
 - Networks for guests in hotels and offices often block this. Then the address is typed in, or a code scanned.
-- First contact: the hostmaster sees a six-digit code on the other booth and enters it. After that both know each other by their keys.
+- First contact: both screens show the same six digits, and both people confirm. They come from both keys and both secrets, so somebody in
+  between would have other ones. After that both know each other by their keys.
   Everything is encrypted with TLS. Nobody joins just by being in the same Wi-Fi.
 - PodCasterNet is off until somebody turns it on. The firewall of the system asks once.
 
@@ -94,7 +95,7 @@ PodBooth is its own web server, as our other products are. It serves everything 
 | Admin: show, people, booths, chat, settings, the wizard for nginx | The hostmaster, with a password | At first only this computer |
 | Guest: invitation, green room, show | Who has an invitation | Local network, or the internet once it is set up |
 | Teleprompter pages | Who has the code, as today | Local network |
-| PodCasterNet | Paired booths | Local network, or the internet |
+| PodCasterNet | Paired booths | Local network, on a port of its own: who takes part needs no password for the web, and a browser can't reach it |
 
 - **Port:** the first free one from 8000 to 9999, tried by opening it. It is remembered, because nginx points to it. If another program
   has it at the next start, PodBooth says so and offers a new one, and never changes it silently.
