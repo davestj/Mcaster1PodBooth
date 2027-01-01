@@ -1,6 +1,6 @@
 # Mcaster1PodBooth
 
-Standalone podcast studio in Rust. Read `docs/REQUIREMENTS.md`, `docs/DESIGN.md` and `docs/PLAN.md` first.
+Standalone podcast studio in Rust. Read `docs/REQUIREMENTS.md`, `docs/DESIGN.md` and `docs/PLAN.md` first, and `docs/PODCASTERNET.md` for booths working together.
 
 ## Rules
 
