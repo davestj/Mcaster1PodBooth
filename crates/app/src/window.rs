@@ -7,6 +7,7 @@ use eframe::egui::{self, Align2, Color32, Frame, Id, Key, Modal, Rect, RichText,
 use podbooth_scene::Booth;
 
 use crate::Options;
+use crate::backstage;
 use crate::icons::{self, Icon, Icons};
 use crate::parts::{self, within};
 use crate::prompter;
@@ -63,7 +64,10 @@ pub fn run(options: Options) -> Result<(), String> {
             state.room = options.room.unwrap_or_default();
             state.forced_input = options.input;
             state.record_for = options.record;
-            state.booths.open = options.booths;
+            (state.booths.open, state.backstage.open) = (options.booths, options.backstage);
+            if let Some(cue) = &options.cue {
+                state.prompter.cue(&state.settings.prompter, cue);
+            }
             state.wizard = options.wizard.map(|way| Wizard::new(&state, 0).at(&mut state, &way));
             let tell_address = options.prompter.as_deref() == Some("web");
             if let Some(screen) = options.prompter {
@@ -388,6 +392,17 @@ impl View {
                     if parts::icon_button(ui, Icon::Settings, icons::SMALL, "Settings", true).clicked() {
                         self.settings_open = true;
                     }
+                    if self.state.booths.net.port().is_some() {
+                        let new = self.state.backstage.unread(&self.state.booths);
+                        let text = if new > 0 { format!("Backstage ({new})") } else { "Backstage".to_owned() };
+                        let clicked = match new {
+                            0 => ui.selectable_label(self.state.backstage.open, text).clicked(),
+                            _ => parts::main_button(ui, &text, true).clicked(),
+                        };
+                        if clicked {
+                            self.state.backstage.open = !self.state.backstage.open;
+                        }
+                    }
                     let show = self.state.show().map(|s| s.info.title.as_str());
                     let episode = self.state.episode().map(|e| e.info.title.as_str());
                     let text = match (show, episode) {
@@ -462,6 +477,11 @@ impl View {
         }
         self.state.studio.show(ui);
         self.state.booths.show(ui, &mut self.state.settings.prompter);
+        let state = &mut self.state;
+        state.backstage.show(ui, &state.booths, &mut state.prompter, &state.settings.prompter);
+        if let Some(cue) = self.state.booths.cue() {
+            backstage::banner(ui, cue);
+        }
         if self.settings_open {
             let modal = Modal::new(Id::unique("settings")).show(ui.ctx(), |ui| {
                 ui.set_width(340.0);

@@ -745,7 +745,7 @@ fn the_web_server_starts_from_the_settings() {
 
 /// Runs both windows until something is true.
 fn until(what: &str, both: &mut [&mut Harness<'static, Option<View>>; 2], mut look: impl FnMut(&mut State, &mut State) -> bool) {
-    for _ in 0..600 {
+    for _ in 0..1500 {
         let [a, b] = both;
         a.run_steps(1);
         b.run_steps(1);
@@ -814,6 +814,35 @@ fn a_cohost_reads_on_their_own_podbooth() {
     // Alex's own settings stay as they were, and it ends with the hostmaster's.
     assert_eq!(state(&mut alex).settings.prompter.people.len(), 1);
     assert_eq!(state(&mut alex).settings.prompter.people[0].name, "Person 1");
+    // A cue, large on Alex's screen for a few seconds, and not on the other one.
+    click(&mut host, "Done");
+    click(&mut alex, "Done");
+    click(&mut host, "Backstage");
+    state(&mut host).prompter.cue_to = Some(2);
+    host.run_steps(2);
+    click(&mut host, "Wrap up");
+    until("the cue is there", &mut [&mut host, &mut alex], |_, b| {
+        crate::prompter::lock(&b.prompter.seats[0].board).cue.as_deref() == Some("Wrap up")
+    });
+    alex.run_steps(3);
+    alex.get_by_label("Wrap up");
+    assert_eq!(crate::prompter::lock(&state(&mut host).prompter.seats[0].board).cue, None);
+    // Chat: counted until somebody looks.
+    type_in(&mut host, "Message", "Two minutes left");
+    click(&mut host, "Send");
+    until("it is counted", &mut [&mut host, &mut alex], |_, b| b.backstage.unread(&b.booths) == 1);
+    alex.run_steps(3);
+    click(&mut alex, "Backstage (1)");
+    alex.get_by_label("Two minutes left");
+    alex.get_by_label("Main studio");
+    type_in(&mut alex, "Message", "Got it");
+    alex.key_press(egui::Key::Enter);
+    until("the answer is there", &mut [&mut host, &mut alex], |a, _| a.booths.net.chat().0.len() == 2);
+    host.run_steps(3);
+    host.get_by_label("Got it");
+    let name = &state(&mut host).booths.net.chat().0[1].name.clone();
+    assert_eq!(name, "Person 2");
+    until("the cue is over", &mut [&mut host, &mut alex], |_, b| b.booths.cue().is_none());
     state(&mut host).prompter.on = false;
     until("it is closed again", &mut [&mut host, &mut alex], |_, b| !b.prompter.on && b.booths.guest.is_none());
     drop((host, alex));

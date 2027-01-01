@@ -292,6 +292,10 @@ fn teleprompter(ui: &mut Ui, state: &mut State) {
     if !words {
         dim(ui, "This episode has no script yet. Write it in Plan.");
     }
+    // With PodCasterNet they are backstage, beside the chat.
+    if state.booths.net.port().is_none() {
+        crate::backstage::cues(ui, prompter, settings);
+    }
     let (mut connect, mut leave, mut seat) = (None, None, None);
     let taken: Vec<(String, String)> = settings.people.iter().map(|p| (p.screen.clone(), p.name.clone())).collect();
     let several = settings.people.len() > 1;

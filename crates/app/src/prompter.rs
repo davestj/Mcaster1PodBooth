@@ -2,6 +2,7 @@
 //! Teleprompters: the script rolls by itself on other screens, in windows, on TVs and in browsers, one for each person.
 //! All of them compute their place from the same clock, so nothing has to be sent while they roll.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -30,6 +31,8 @@ pub const WINDOW: &str = "In a window";
 pub const BOOTH: &str = "booth:";
 /// More people than anyone seats, and few enough for one computer to draw.
 pub const MOST: usize = 8;
+/// Seconds that a cue stays.
+const CUE: f32 = 8.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -166,6 +169,8 @@ pub struct Board {
     pub on_air: bool,
     /// Rises with every change.
     pub version: u64,
+    /// A few large words from the producer.
+    pub cue: Option<String>,
     /// Name of the person, while the test picture is on it.
     pub test: Option<String>,
 }
@@ -182,6 +187,13 @@ impl Board {
     pub fn move_to(&mut self, line: f64, run: bool) {
         self.scroll.set(line, run);
         self.version += 1;
+    }
+
+    fn set_cue(&mut self, cue: Option<String>) {
+        if self.cue != cue {
+            self.cue = cue;
+            self.version += 1;
+        }
     }
 
     fn set_test(&mut self, test: Option<String>) {
@@ -264,6 +276,11 @@ pub struct Prompter {
     pub names: bool,
     /// Only the screen of the person with this number, which is being connected.
     pub trying: Option<u32>,
+    /// For the person with this number, and since when.
+    cues: BTreeMap<u32, (String, Instant)>,
+    /// Who gets the next one. `None`: everyone.
+    pub cue_to: Option<u32>,
+    pub cue_text: String,
     looked: Option<Instant>,
     wishes: Arc<Mutex<Vec<Wish>>>,
     /// Takes a picture of the first one, once.
@@ -308,6 +325,25 @@ impl Prompter {
             let at = if again { 0.0 } else { board.scroll.now() };
             board.move_to(at, run);
         }
+    }
+
+    /// Large on the screen of the one who was chosen, or of everyone.
+    pub fn cue(&mut self, settings: &Settings, text: &str) {
+        for person in settings.people.iter().filter(|p| self.cue_to.is_none_or(|id| id == p.id)) {
+            self.cues.insert(person.id, (text.to_owned(), Instant::now()));
+        }
+    }
+
+    /// From the hostmaster, for as long as they show it.
+    pub fn take_cue(&mut self, person: u32, text: Option<&str>) {
+        match text {
+            Some(text) => drop(self.cues.insert(person, (text.to_owned(), Instant::now()))),
+            None => drop(self.cues.remove(&person)),
+        }
+    }
+
+    pub fn cue_for(&self, person: u32) -> Option<&str> {
+        self.cues.get(&person).filter(|(_, since)| since.elapsed().as_secs_f32() < CUE).map(|(text, _)| text.as_str())
     }
 
     /// Where somebody is in their script, in seconds, and whether it rolls.
@@ -384,6 +420,8 @@ impl Prompter {
             let mut board = lock(&seat.board);
             let test = if self.names { true } else { self.trying == Some(person.id) };
             board.set_test(test.then(|| person.name.clone()));
+            let cue = self.cues.get(&person.id).filter(|(_, since)| since.elapsed().as_secs_f32() < CUE);
+            board.set_cue(cue.map(|(text, _)| text.clone()));
             let before = (board.on_air, board.mirror);
             (board.on_air, board.mirror) = (on_air, person.mirror);
             if before != (board.on_air, board.mirror) {
@@ -574,6 +612,16 @@ pub fn paint(ui: &Ui, area: Rect, board: &Board) {
     shapes.push(Shape::rect_filled(bar, 0, BLUE));
     if board.on_air {
         shapes.push(Shape::circle_filled(area.right_top() + vec2(-1.0, 1.0) * area.width() * 0.025, area.width() * 0.009, RED));
+    }
+    if let Some(cue) = &board.cue {
+        let tall = (area.height() * 0.2).min(area.width() * 0.13);
+        let band = Rect::from_min_size(area.min, vec2(area.width(), tall));
+        shapes.push(Shape::rect_filled(band, 0, GOLD));
+        // As large as fits.
+        let size = (tall * 0.66).min(area.width() * 1.5 / cue.chars().count().max(1) as f32);
+        ctx.fonts_mut(|fonts| {
+            shapes.push(Shape::text(fonts, band.center(), Align2::CENTER_CENTER, cue, theme::heavy(size), theme::NAVY));
+        });
     }
     if board.mirror { mirrored(ctx, &painter, area, shapes) } else { painter.extend(shapes) }
 }

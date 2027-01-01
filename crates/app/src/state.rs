@@ -13,6 +13,7 @@ use podbooth_core::{Clip, Cue, Episode, Film, Format, Made, Marker, Show, ShowIn
 use podbooth_publish::{Secret, Server, Trust};
 use serde::{Deserialize, Serialize};
 
+use crate::backstage::Backstage;
 use crate::booths::Booths;
 use crate::cameras::{self, Cameras, Choice, Eye, Filming, Sight};
 use crate::cover::Cover;
@@ -184,6 +185,7 @@ pub struct State {
     pub wizard: Option<Wizard>,
     pub studio: Studio,
     pub booths: Booths,
+    pub backstage: Backstage,
     pub cameras: Cameras,
     /// Height of what is below the booth in Record.
     pub desk: f32,
@@ -293,6 +295,7 @@ impl State {
             wizard: None,
             studio: Studio::new(&folder),
             booths: Booths::new(&folder),
+            backstage: Backstage::default(),
             cameras: Cameras::default(),
             desk: 240.0,
             take: None,

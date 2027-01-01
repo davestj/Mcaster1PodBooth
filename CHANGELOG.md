@@ -1,5 +1,13 @@
 # What's new in Mcaster1PodBooth
 
+## 0.2.5-alpha - 2026-12-31
+
+- Backstage: a chat for everyone in the show, which listeners never see. Write to all, or privately to one person. What is written
+  while a PodBooth is away arrives when it is back. The button at the top counts new messages.
+- Cues: "Stand by", "1 minute", "30 seconds", "Wrap up" or your own words, large on the teleprompter of one person or of all, for
+  eight seconds. They show on other PodBooths, TVs, monitors, phones and browsers, and work without PodCasterNet too.
+- Update all PodBooths of a show: 0.2.4 still gets its script, but no chat and no cues.
+
 ## 0.2.4-alpha - 2026-12-31
 
 - PodCasterNet: several PodBooths do one show. Open it in Settings, or with "Other PodBooths" beside the teleprompter. One is the

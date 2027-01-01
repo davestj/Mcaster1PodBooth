@@ -2,6 +2,7 @@
 //! PodCasterNet: several PodBooths do one show. The hostmaster finds the others, and each gets its person and script.
 #![forbid(unsafe_code)]
 
+mod chat;
 mod find;
 mod key;
 mod talk;
@@ -16,6 +17,9 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
+
+use chat::Chat;
+pub use chat::{Draft, LONGEST as LONGEST_MESSAGE, Member, Message};
 
 const FILE: &str = "net.toml";
 /// Letters in the name of a booth.
@@ -85,6 +89,8 @@ pub struct Desk {
     pub on_air: bool,
     /// The screen tells whose it is.
     pub test: bool,
+    /// Large on their screen, such as "Wrap up", for as long as it stands here.
+    pub cue: String,
 }
 
 /// Where the script is, as a clock that runs by itself.
@@ -184,6 +190,7 @@ struct Inner {
     /// Which hostmaster we are connected with, and the number of that connection.
     host: Mutex<Option<(String, u64)>>,
     news: Mutex<Vec<News>>,
+    chat: Arc<Mutex<Chat>>,
     wake: Arc<Mutex<Option<Wake>>>,
     /// Rises with everything that a connection may have to look at.
     bell: watch::Sender<u64>,
@@ -217,6 +224,14 @@ impl Inner {
 
     fn change(&self, change: impl FnOnce(&mut Config)) -> Result<()> {
         save(&self.folder, &self.config, change)
+    }
+
+    /// As the hostmaster: everyone in the show, by the name of who sits there.
+    fn members(&self) -> Vec<Member> {
+        let (config, desks) = (self.config(), lock(&self.desks));
+        let person = |p: &Peer| desks.get(&p.id).map(|(d, _)| d.person.clone()).filter(|n| !n.trim().is_empty());
+        let others = config.peers.iter().map(|p| Member { id: p.id.clone(), name: person(p).unwrap_or_else(|| p.name.clone()) });
+        std::iter::once(Member { id: self.me.clone(), name: config.name.clone() }).chain(others).collect()
     }
 
     fn knows(&self, id: &str) -> bool {
@@ -260,6 +275,8 @@ impl Drop for Running {
 pub struct Net {
     folder: PathBuf,
     config: Arc<Mutex<Config>>,
+    /// Outlives a change of the settings.
+    chat: Arc<Mutex<Chat>>,
     wake: Arc<Mutex<Option<Wake>>>,
     /// Stays inside this computer.
     here: bool,
@@ -278,7 +295,8 @@ impl Net {
         };
         let (on, here) = (config.on, here || config.here);
         let config = Arc::new(Mutex::new(config));
-        let mut net = Self { folder: folder.to_owned(), config, wake: Arc::default(), here, running: None, problem };
+        let mut net =
+            Self { folder: folder.to_owned(), config, chat: Arc::default(), wake: Arc::default(), here, running: None, problem };
         if on {
             net.restart();
         }
@@ -342,10 +360,19 @@ impl Net {
             part: Mutex::default(),
             host: Mutex::default(),
             news: Mutex::default(),
+            chat: self.chat.clone(),
             wake: self.wake.clone(),
             bell: watch::Sender::new(0),
         });
         inner.change(|c| c.port = port)?;
+        if inner.config().role == Role::Hostmaster {
+            // From here on it is ours, also if we were a co-host before.
+            let mut chat = lock(&inner.chat);
+            if !chat.log.starts_with(&inner.me) {
+                chat.log = format!("{} {}", inner.me, talk::nonce()?);
+                chat.drafts.clear();
+            }
+        }
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
         {
             let _inside = runtime.enter();
@@ -487,6 +514,36 @@ impl Net {
     pub fn hostmaster(&self) -> Option<String> {
         let id = lock(&self.inner()?.host).as_ref()?.0.clone();
         self.config().peers.into_iter().find(|p| p.id == id).map(|p| p.name)
+    }
+
+    /// Messages, what still waits for the connection, and our own key.
+    pub fn chat(&self) -> (Vec<Message>, Vec<Draft>, String) {
+        let Some(inner) = self.inner() else { return Default::default() };
+        let chat = lock(&inner.chat);
+        let mine = chat.messages.iter().filter(|m| m.is_for(&inner.me)).cloned().collect();
+        (mine, chat.drafts.clone(), inner.me.clone())
+    }
+
+    /// Everyone in the show but us.
+    pub fn people(&self) -> Vec<Member> {
+        let Some(inner) = self.inner() else { return Vec::new() };
+        let all = if self.config().role == Role::Hostmaster { inner.members() } else { lock(&inner.chat).people.clone() };
+        all.into_iter().filter(|m| m.id != inner.me).collect()
+    }
+
+    /// To everyone, or only to one.
+    pub fn say(&self, to: Option<String>, text: &str) {
+        let Some(inner) = self.inner() else { return };
+        let Ok(key) = talk::nonce() else { return };
+        let config = self.config();
+        {
+            let mut chat = lock(&inner.chat);
+            match config.role {
+                Role::Hostmaster => chat.add(&key, &inner.me, &config.name, to, text),
+                Role::Cohost => chat.write(Draft { key, to, text: chat::tidy(text) }),
+            }
+        }
+        inner.changed();
     }
 
     pub fn leave(&self) {

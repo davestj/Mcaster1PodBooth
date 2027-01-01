@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod backstage;
 mod booths;
 mod cameras;
 mod cover;
@@ -39,6 +40,8 @@ Mcaster1PodBooth
   --prompter <screen>      show the teleprompter there, in a \"window\", or on the \"web\"; --screenshot is then a picture of it, unless --room is given
   --wizard yes|web           begin with connecting a screen for the teleprompter
   --booths yes             begin with PodCasterNet
+  --backstage yes          begin with the chat
+  --cue <words>            show them on every teleprompter
   --wait <seconds>         take the picture so much later
   --check-updates          tell whether there is a newer version
   --version
@@ -55,6 +58,8 @@ pub struct Options {
     pub prompter: Option<String>,
     pub wizard: Option<String>,
     pub booths: bool,
+    pub backstage: bool,
+    pub cue: Option<String>,
     pub wait: f64,
 }
 
@@ -93,6 +98,8 @@ fn options() -> Result<Option<Options>, String> {
                 options.size = Some([w.parse().map_err(|_| wrong())?, h.parse().map_err(|_| wrong())?]);
             }
             "--booths" => options.booths = value == "yes",
+            "--backstage" => options.backstage = value == "yes",
+            "--cue" => options.cue = Some(value),
             "--wait" => options.wait = value.parse().ok().filter(|w| (0.0..=600.0).contains(w)).ok_or_else(wrong)?,
             "--wizard" => options.wizard = Some(value),
             "--prompter" => options.prompter = Some(value),

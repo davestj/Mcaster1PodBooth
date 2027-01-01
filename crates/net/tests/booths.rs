@@ -186,3 +186,42 @@ fn they_find_each_other() {
     drop(alex);
     until("Alex is gone", || host.net.booths().is_empty().then_some(()));
 }
+
+#[test]
+fn everyone_talks_backstage_and_nothing_gets_lost() {
+    let mut host = booth("Main", Role::Hostmaster);
+    let (mut alex, lee) = (booth("Alex", Role::Cohost), booth("Lee", Role::Cohost));
+    pair(&host, &alex);
+    pair(&host, &lee);
+    let texts = |b: &Booth| b.net.chat().0.into_iter().map(|m| format!("{}: {}", m.name, m.text)).collect::<Vec<_>>();
+    let has = |b: &Booth, all: &[&str]| until(&format!("{all:?} at {}", b.net.config().name), || (texts(b) == all).then_some(()));
+    host.net.share(vec![(id(&host, "Alex"), desk("Alex S", "Hello"), Roll::new(0.0, false))]);
+    until("Lee knows who is who", || lee.net.people().iter().any(|m| m.name == "Alex S").then_some(()));
+    assert!(lee.net.people().iter().all(|m| m.name != "Lee"));
+
+    host.net.say(None, "Ready?");
+    has(&alex, &["Main: Ready?"]);
+    alex.net.say(None, "Ready!");
+    for b in [&host, &alex, &lee] {
+        has(b, &["Main: Ready?", "Alex S: Ready!"]);
+    }
+    until("nothing waits", || alex.net.chat().1.is_empty().then_some(()));
+    // Lee writes to Alex alone. The hostmaster's window doesn't show it.
+    let to = lee.net.people().into_iter().find(|m| m.name == "Alex S").unwrap().id;
+    lee.net.say(Some(to), "Your mic is low");
+    has(&alex, &["Main: Ready?", "Alex S: Ready!", "Lee: Your mic is low"]);
+    assert_eq!(texts(&host).len(), 2);
+
+    // While Alex is away both sides write, and then everything is there, once.
+    alex.net.set(|c| c.on = false);
+    host.net.say(None, "Where is Alex?");
+    alex.net.set(|c| c.on = true);
+    alex.net.say(None, "Back");
+    has(&lee, &["Main: Ready?", "Alex S: Ready!", "Lee: Your mic is low", "Main: Where is Alex?", "Alex S: Back"]);
+    has(&alex, &["Main: Ready?", "Alex S: Ready!", "Lee: Your mic is low", "Main: Where is Alex?", "Alex S: Back"]);
+    // The network of the hostmaster starts again: the same log goes on.
+    host.net.restart();
+    host.net.say(None, "Three minutes");
+    until("the last one is there", || texts(&lee).last().filter(|t| *t == "Main: Three minutes").map(|_| ()));
+    assert_eq!((texts(&lee).len(), texts(&host).len()), (6, 5));
+}

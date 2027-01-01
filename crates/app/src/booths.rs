@@ -2,6 +2,7 @@
 //! The other PodBooths of the show: who they are, who sits there, and what the hostmaster gives to us.
 
 use std::path::Path;
+use std::time::Instant;
 
 use eframe::egui::{self, ComboBox, Id, Modal, RichText, TextEdit, Ui, WidgetInfo, vec2};
 use podbooth_net::{Booth, Desk, LONGEST, Link, Net, Part, Role, Roll};
@@ -21,6 +22,8 @@ pub struct Booths {
     wrong: Option<String>,
     /// How our teleprompter is set up while the hostmaster runs it.
     pub guest: Option<prompter::Settings>,
+    /// The last cue, and since when. It goes away by itself if the connection breaks.
+    cue: (String, Option<Instant>),
 }
 
 /// How a booth is doing, in words.
@@ -41,7 +44,16 @@ impl Booths {
         let net = Net::new(folder, cfg!(test));
         let config = net.config();
         let port = if config.port == 0 { String::new() } else { config.port.to_string() };
-        Self { net, open: false, name: config.name, port, address: String::new(), wrong: None, guest: None }
+        Self {
+            net,
+            open: false,
+            name: config.name,
+            port,
+            address: String::new(),
+            wrong: None,
+            guest: None,
+            cue: Default::default(),
+        }
     }
 
     fn leads(&self) -> bool {
@@ -56,7 +68,13 @@ impl Booths {
 
     /// Before the teleprompter is brought up to date: it shows the script of the hostmaster as long as there is one.
     pub fn take(&mut self, prompter: &mut Prompter, own: &prompter::Settings) {
-        let part = self.net.part().filter(|p| p.desk.script.is_some());
+        let part = self.net.part();
+        let cue = part.as_ref().map(|p| p.desk.cue.chars().take(60).collect::<String>()).unwrap_or_default();
+        if cue != self.cue.0 {
+            self.cue = (cue, Some(Instant::now()));
+        }
+        prompter.take_cue(0, self.cue());
+        let part = part.filter(|p| p.desk.script.is_some());
         let had = self.guest.is_some();
         self.guest = part.map(|Part { desk, .. }| {
             let screen = own.people.first().map(|p| p.screen.clone()).filter(|s| !s.is_empty());
@@ -69,6 +87,12 @@ impl Booths {
         if had != self.guest.is_some() {
             prompter.on = !had;
         }
+    }
+
+    /// What the hostmaster wants us to see right now.
+    pub fn cue(&self) -> Option<&str> {
+        let fresh = self.cue.1.is_some_and(|since| since.elapsed().as_secs() < 30);
+        Some(self.cue.0.as_str()).filter(|cue| fresh && !cue.is_empty())
     }
 
     /// What we read for the hostmaster, and whether they are on air.
@@ -109,6 +133,7 @@ impl Booths {
                 mirror: person.mirror,
                 on_air,
                 test: prompter.names,
+                cue: prompter.cue_for(person.id).unwrap_or_default().to_owned(),
             };
             Some((person.booth()?.to_owned(), desk, Roll::new(at, run)))
         });

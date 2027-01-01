@@ -10,6 +10,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+use crate::chat::{Member, Message};
 use crate::{Desk, Role};
 
 /// Rises when older booths would misunderstand us. New words alone don't need that, they are skipped.
@@ -50,6 +51,29 @@ pub enum Word {
     /// You have no part in the show at the moment.
     Free,
     Alive,
+    /// The log of the chat that the hostmaster keeps.
+    Log {
+        log: String,
+    },
+    /// The last message that a co-host saw, and of which log.
+    Seen {
+        log: String,
+        number: u64,
+    },
+    Chat(Message),
+    /// A co-host wrote something.
+    Say {
+        key: String,
+        to: Option<String>,
+        text: String,
+    },
+    People {
+        people: Vec<Member>,
+    },
+    /// What was written can't go there, as they left.
+    Nobody {
+        key: String,
+    },
     #[serde(other)]
     Other,
 }

@@ -130,7 +130,8 @@ font-weight:700}#all{position:fixed;top:0;left:0;right:0;bottom:0;overflow:hidde
 will-change:transform}#here{position:absolute;left:1vw;border:solid transparent;border-width:1.6vw 0 1.6vw 2.2vw;\
 border-left-color:#ffc42e;margin-top:-1.6vw}#air{position:absolute;right:1.6vw;top:1.6vw;width:1.8vw;height:1.8vw;border-radius:50%;\
 background:#ef4444;display:none}.t{position:fixed;top:0;left:0;right:0;bottom:0;border:.8vw solid #ffc42e;background:#000;\
-display:none;text-align:center;padding-top:25vh;line-height:1.3}b{display:block;color:#ffc42e;margin-top:3vh}</style></head><body><div id=\"all\"><div id=\"here\"></div>\
+display:none;text-align:center;padding-top:25vh;line-height:1.3}.c{position:absolute;top:0;left:0;right:0;\
+background:#ffc42e;color:#0d2342;text-align:center;line-height:1.5;display:none;overflow:hidden}b{display:block;color:#ffc42e;margin-top:3vh}</style></head><body><div id=\"all\"><div id=\"here\"></div>\
 <div id=\"air\"></div>";
 
 fn follow(stream: &mut TcpStream, board: &Shared, stop: &AtomicBool) -> std::io::Result<()> {
@@ -215,7 +216,17 @@ fn look(board: &Board, page: u32) -> String {
     let shown = |on: bool| if on { "block" } else { "none" };
     let turned = if board.mirror { "scaleX(-1)" } else { "none" };
     let air = shown(board.on_air);
-    let mut rest = format!("<style>#all{{transform:{turned}}}#air{{display:{air}}}.t{{display:none}}</style>");
+    let mut rest = format!("<style>#all{{transform:{turned}}}#air{{display:{air}}}.t,.c{{display:none}}</style>");
+    if let Some(cue) = &board.cue {
+        let (id, size) = (board.version, 8.0_f32.min(150.0 / cue.chars().count().max(1) as f32));
+        // Inside of what is mirrored.
+        let _ = write!(
+            rest,
+            "<style>#c{id}{{display:block;font-size:{size:.2}vw;transform:{turned}}}</style><div class=\"c\" id=\"c{id}\">"
+        );
+        escape(cue, &mut rest);
+        rest.push_str("</div>");
+    }
     if let Some(name) = &board.test {
         // The newest one is the one that shows.
         let id = board.version;
@@ -270,6 +281,12 @@ mod tests {
         read_until(&mut stream, &mut text, "Hello &lt;b&gt;you&lt;/b&gt; &amp; me\n<i>Second</i>\nThird\n</div>");
         read_until(&mut stream, &mut text, "translateY(-0.000vw)");
         assert_eq!(server.viewers(), 1);
+        {
+            let mut b = lock(&board);
+            b.cue = Some("Wrap <up>".into());
+            b.version += 1;
+        }
+        read_until(&mut stream, &mut text, ">Wrap &lt;up&gt;</div>");
         lock(&board).move_to(0.0, true);
         // Two lines at one a second, each 6.5 vw high.
         text.clear();

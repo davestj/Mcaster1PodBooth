@@ -46,6 +46,9 @@ The last line decides the quality: a bad connection is heard during the show, ne
 **Same room or not** is a setting. Four people at one table hear each other already, so no voice is played back, or it would echo. In
 separate rooms everyone hears everyone but themselves (mix-minus).
 
+**Chat.** The hostmaster's PodBooth keeps the log and numbers it. A co-host says which number it saw last, and keeps what was written
+there until it comes back in the log. Private messages pass through the hostmaster's PodBooth, which doesn't show them.
+
 ## AI co-host
 
 Measured on the M2 Max on 2026-12-31 with the installed model `cohost-morgan` (8B): the first word after 0.2 s, the first sentence after

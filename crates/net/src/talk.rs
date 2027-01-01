@@ -64,7 +64,7 @@ fn code(hostmaster: &str, cohost: &str, theirs: [&str; 2]) -> String {
     format!("{:03} {:03}", number / 1000, number % 1000)
 }
 
-fn nonce() -> Result<String> {
+pub fn nonce() -> Result<String> {
     let mut bytes = [0; 32];
     SystemRandom::new().fill(&mut bytes).ok().context("no random numbers")?;
     Ok(hex(&bytes))
@@ -175,11 +175,37 @@ impl Talk {
         let mut bell = inner.bell.subscribe();
         let mut pulse = tokio::time::interval(PULSE);
         let mut heard = Instant::now();
+        // What we wrote goes out once in each connection, until the log has it.
+        let mut wrote = BTreeSet::new();
         loop {
+            let drafts = lock(&inner.chat).drafts.clone();
+            for draft in drafts {
+                if wrote.insert(draft.key.clone()) {
+                    other.line.say(&Word::Say { key: draft.key, to: draft.to, text: draft.text }).await?;
+                }
+            }
             tokio::select! {
                 word = other.line.words.recv() => {
                     heard = Instant::now();
                     match word.context("closed")? {
+                        Word::Log { log } => {
+                            let number = {
+                                let mut chat = lock(&inner.chat);
+                                chat.follow(log.clone());
+                                chat.last
+                            };
+                            other.line.say(&Word::Seen { log, number }).await?;
+                        }
+                        Word::Chat(message) => lock(&inner.chat).take(message, &inner.me),
+                        Word::Nobody { key } => {
+                            lock(&inner.chat).drafts.retain(|d| d.key != key);
+                            inner.tell("Your last private message was not sent: they are not in the show any more.".into(), true);
+                        }
+                        Word::People { mut people } => {
+                            people.truncate(100);
+                            people.iter_mut().for_each(|p| p.name = tidy(&p.name));
+                            lock(&inner.chat).people = people;
+                        }
                         Word::Desk(desk) => {
                             let mut part = lock(&inner.part);
                             let roll = part.as_ref().map_or_else(|| Roll::new(0.0, false), |p| p.roll);
@@ -333,7 +359,23 @@ impl Talk {
         let mut pulse = tokio::time::interval(PULSE);
         let mut heard = Instant::now();
         let (mut desk, mut roll, mut free) = (None, None, false);
+        let log = lock(&inner.chat).log.clone();
+        other.line.say(&Word::Log { log: log.clone() }).await?;
+        // Nothing until they said what they have seen.
+        let (mut seen, mut people) = (None, Vec::new());
         loop {
+            let now = inner.members();
+            if now != people {
+                other.line.say(&Word::People { people: now.clone() }).await?;
+                people = now;
+            }
+            if let Some(number) = &mut seen {
+                let new = lock(&inner.chat).after(*number, &other.id);
+                for message in new {
+                    *number = message.number;
+                    other.line.say(&Word::Chat(message)).await?;
+                }
+            }
             let want = lock(&inner.desks).get(&other.id).cloned();
             match want {
                 Some((new, clock)) => {
@@ -356,8 +398,20 @@ impl Talk {
             tokio::select! {
                 word = other.line.words.recv() => {
                     heard = Instant::now();
-                    if let Word::No { why } = word.context("closed")? {
-                        return Ok(tidy_reason(&why));
+                    match word.context("closed")? {
+                        Word::No { why } => return Ok(tidy_reason(&why)),
+                        Word::Seen { log: theirs, number } => seen = Some(if theirs == log { number } else { 0 }),
+                        Word::Say { key, to, text } => {
+                            // The name is the one we gave them, and it can only go to somebody in the show.
+                            let name = people.iter().find(|m| m.id == other.id).map_or(&other.name, |m| &m.name);
+                            if to.as_ref().is_none_or(|to| people.iter().any(|m| m.id == *to)) {
+                                lock(&inner.chat).add(&key, &other.id, name, to, &text);
+                                inner.changed();
+                            } else {
+                                other.line.say(&Word::Nobody { key }).await?;
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 _ = pulse.tick() => {
