@@ -11,7 +11,6 @@ use podbooth_web::{PORTS, own_address};
 use crate::parts::{self, dim};
 use crate::prompter::{self, Person, Prompter, Reading};
 use crate::theme::{self, DIM, GOLD, GREEN, RED_TEXT};
-use crate::together::Together;
 
 pub struct Booths {
     pub net: Net,
@@ -110,7 +109,7 @@ impl Booths {
         readings: &[Reading],
         show: (&str, &str),
         on_air: bool,
-        together: &Together,
+        more: impl Fn(u32, &mut Desk),
     ) {
         if self.guest.is_some() {
             if let Some(part) = self.net.part() {
@@ -138,7 +137,7 @@ impl Booths {
                 cue: prompter.cue_for(person.id).unwrap_or_default().to_owned(),
                 ..Desk::default()
             };
-            together.orders(&mut desk);
+            more(person.id, &mut desk);
             Some((person.booth()?.to_owned(), desk, Roll::new(at, run)))
         });
         self.net.share(desks.collect());

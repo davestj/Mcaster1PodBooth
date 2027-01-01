@@ -18,6 +18,7 @@ use crate::booths::Booths;
 use crate::cameras::{self, Cameras, Choice, Eye, Filming, Sight};
 use crate::cover::Cover;
 use crate::prompter::{self, Prompter, Reading};
+use crate::rundown::Rundown;
 use crate::screens::{self, Screen};
 use crate::studio::Studio;
 use crate::together::Together;
@@ -188,6 +189,7 @@ pub struct State {
     pub booths: Booths,
     pub backstage: Backstage,
     pub together: Together,
+    pub rundown: Rundown,
     pub cameras: Cameras,
     /// Height of what is below the booth in Record.
     pub desk: f32,
@@ -299,6 +301,7 @@ impl State {
             booths: Booths::new(&folder),
             backstage: Backstage::default(),
             together: Together::default(),
+            rundown: Rundown::default(),
             cameras: Cameras::default(),
             desk: 240.0,
             take: None,
@@ -446,6 +449,7 @@ impl State {
             return;
         }
         self.flush();
+        self.end_rundown();
         self.episode = Some(i);
         (self.finished, self.movie, self.public) = (None, None, None);
         self.show_take(self.episodes[i].info.takes.last().map(|t| t.number));
@@ -699,6 +703,7 @@ impl State {
             self.cameras.full = false;
             self.cameras.eyes.iter_mut().for_each(|e| e.tries = 0);
             self.roll(true);
+            self.start_rundown();
         }
     }
 
@@ -975,6 +980,7 @@ impl State {
     }
 
     fn take_done(&mut self, files: &[podbooth_audio::Take]) {
+        self.end_rundown();
         self.silence();
         let Some(episode) = self.episode.and_then(|i| self.episodes.get_mut(i)) else { return };
         let Some(take) = episode.info.takes.last_mut() else { return };

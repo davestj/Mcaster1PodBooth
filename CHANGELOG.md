@@ -1,5 +1,16 @@
 # What's new in Mcaster1PodBooth
 
+## 0.2.7-alpha - 2027-01-01
+
+- Rundown in Plan: the show in segments, each with a planned time and the person who is on.
+- Show clock in Record: the time left in the segment and in the show, and how early or late you are. It starts with the recording, or
+  with "Rehearse". The N key goes to the next segment, and each segment becomes a chapter.
+- "You are on" in red and "You are next" in green, with the segment and its time left, on every teleprompter: monitors, TVs, phones,
+  browsers and other PodBooths.
+- Breaking news: type it once, for everyone or for one reader. It slides into all scripts in gold, right behind the paragraph that is
+  being read, and into the rundown while that runs. What is being read stays where it is.
+- Update all PodBooths of a show: older ones don't show the lights and the clock.
+
 ## 0.2.6-alpha - 2027-01-01
 
 - Recording together: the hostmaster presses Record once, and every PodBooth of the show starts and stops. Each one records its own

@@ -789,7 +789,7 @@ fn two_booths(here: &std::path::Path, there: &std::path::Path) -> [Harness<'stat
 
 #[test]
 fn a_cohost_reads_on_their_own_podbooth() {
-    use crate::prompter::{BOOTH, WINDOW};
+    use crate::prompter::{BOOTH, Tally, WINDOW};
     let (here, there) = (folder("host"), folder("cohost"));
     let [mut host, mut alex] = two_booths(&here, &there);
     host.run_steps(3);
@@ -820,6 +820,23 @@ fn a_cohost_reads_on_their_own_podbooth() {
     // Alex's own settings stay as they were, and it ends with the hostmaster's.
     assert_eq!(state(&mut alex).settings.prompter.people.len(), 1);
     assert_eq!(state(&mut alex).settings.prompter.people[0].name, "Person 1");
+    // The rundown: Alex is next, then on, and sees the same clock.
+    let segment = |title: &str, seconds, who| podbooth_core::Segment { title: title.into(), seconds, who };
+    state(&mut host).episodes[0].info.rundown = vec![segment("Opening", 60.0, Some(1)), segment("Guest", 600.0, Some(2))];
+    state(&mut host).start_rundown();
+    let light = |s: &State| crate::prompter::lock(&s.prompter.seats[0].board).light.clone();
+    until("Alex is next", &mut [&mut host, &mut alex], |_, b| {
+        light(b).is_some_and(|l| l.tally == Tally::Next && l.segment == "Opening")
+    });
+    let left = [light(state(&mut host)).unwrap().left(), light(state(&mut alex)).unwrap().left()];
+    assert!((left[0] - left[1]).abs() < 0.3 && left[0] < 60.0, "{left:?}");
+    state(&mut host).go_segment(true);
+    until("Alex is on", &mut [&mut host, &mut alex], |_, b| {
+        light(b).is_some_and(|l| l.tally == Tally::On && l.segment == "Guest")
+    });
+    assert_eq!(light(state(&mut host)).unwrap().tally, Tally::Off);
+    state(&mut host).end_rundown();
+    until("the light is off", &mut [&mut host, &mut alex], |_, b| light(b).is_none());
     // A cue, large on Alex's screen for a few seconds, and not on the other one.
     click(&mut host, "Done");
     click(&mut alex, "Done");
@@ -910,4 +927,52 @@ fn the_recording_of_a_cohost_is_lined_up() {
     for at in [here, there] {
         std::fs::remove_dir_all(at).unwrap();
     }
+}
+
+#[test]
+fn a_show_runs_by_its_rundown() {
+    let at = folder("rundown");
+    let mut w = window(&at, 1180.0, 900.0);
+    type_in(&mut w, "Name of the show", "Friday Night Talk");
+    click(&mut w, "Create show");
+    type_in(&mut w, "Title of the new episode", "Pilot");
+    click(&mut w, "Create episode");
+    click(&mut w, "Rundown");
+    for (i, title) in ["Opening", "News", "Goodbye"].into_iter().enumerate() {
+        click(&mut w, "Add segment");
+        type_in(&mut w, &format!("Title of segment {}", i + 1), title);
+    }
+    click(&mut w, "Down segment 1");
+    click(&mut w, "Remove segment 3");
+    let titles = |s: &State| s.episodes[0].info.rundown.iter().map(|s| s.title.clone()).collect::<Vec<_>>();
+    assert_eq!(titles(state(&mut w)), ["News", "Opening"]);
+
+    // News slide in behind what is being read, and that stays where it is.
+    let script: Vec<String> = (1..=30).map(|n| format!("Sentence {n}.")).collect();
+    let s = state(&mut w);
+    s.episodes[0].info.script = script.join("\n");
+    s.prompter.on = true;
+    w.run_steps(3);
+    let s = state(&mut w);
+    crate::prompter::lock(&s.prompter.seats[0].board).move_to(12.0, false);
+    s.start_rundown();
+    s.room = Room::Record;
+    w.run_steps(3);
+    type_in(&mut w, "Breaking news", "It is snowing in Lynden");
+    click(&mut w, "Into the scripts");
+    w.run_steps(3);
+    let s = state(&mut w);
+    let board = crate::prompter::lock(&s.prompter.seats[0].board).clone();
+    assert_eq!(board.scroll.now(), 12.0);
+    assert_eq!((board.lines[13].words.as_str(), board.lines[13].news), ("BREAKING: It is snowing in Lynden", true));
+    assert_eq!(board.lines[14].words, script[13]);
+    assert_eq!(titles(s), ["News", "Breaking: It is snowing in Lynden", "Opening"]);
+    click(&mut w, "Next segment (N)");
+    w.get_by_label("Breaking: It is snowing in Lynden");
+    w.get_by_label_contains("Next: Opening");
+    w.get_by_label_contains("early");
+    click(&mut w, "Stop the clock");
+    assert!(!state(&mut w).rundown_runs());
+    drop(w);
+    std::fs::remove_dir_all(at).unwrap();
 }

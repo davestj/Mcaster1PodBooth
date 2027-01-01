@@ -122,8 +122,12 @@ fn the_port_stays_and_speaks_both_ways() {
     let at = folder("port");
     let shared = Shared::load(&at).unwrap();
     shared.set_password(PASSWORD).unwrap();
+    // Up there no other test looks for one while ours starts again.
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    shared.change(|c| c.port = free).unwrap();
     let server = Running::start(&shared).unwrap();
     let port = server.port;
+    assert_eq!(port, free);
 
     // Another one takes another port, and never one that somebody uses.
     let other = Shared::new(&folder("other"), shared.config());
@@ -154,7 +158,6 @@ fn the_port_stays_and_speaks_both_ways() {
     // After a new start: the same port and the same certificate, so a browser doesn't ask again.
     let before = std::fs::read(&file).unwrap();
     drop(server);
-    std::thread::sleep(std::time::Duration::from_millis(300));
     let again = Shared::load(&at).unwrap();
     assert_eq!(Running::start(&again).unwrap().port, port);
     assert_eq!(std::fs::read(&file).unwrap(), before);

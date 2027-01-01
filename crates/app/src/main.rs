@@ -12,6 +12,7 @@ mod label;
 mod parts;
 mod prompter;
 mod rooms;
+mod rundown;
 mod screens;
 mod state;
 mod studio;
@@ -42,6 +43,7 @@ Mcaster1PodBooth
   --wizard yes|web           begin with connecting a screen for the teleprompter
   --booths yes             begin with PodCasterNet
   --backstage yes          begin with the chat
+  --rehearse yes           begin with the clock of the rundown
   --cue <words>            show them on every teleprompter
   --wait <seconds>         take the picture so much later
   --check-updates          tell whether there is a newer version
@@ -61,6 +63,7 @@ pub struct Options {
     pub booths: bool,
     pub backstage: bool,
     pub cue: Option<String>,
+    pub rehearse: bool,
     pub wait: f64,
 }
 
@@ -100,6 +103,7 @@ fn options() -> Result<Option<Options>, String> {
             }
             "--booths" => options.booths = value == "yes",
             "--backstage" => options.backstage = value == "yes",
+            "--rehearse" => options.rehearse = value == "yes",
             "--cue" => options.cue = Some(value),
             "--wait" => options.wait = value.parse().ok().filter(|w| (0.0..=600.0).contains(w)).ok_or_else(wrong)?,
             "--wizard" => options.wizard = Some(value),

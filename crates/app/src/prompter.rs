@@ -13,7 +13,8 @@ use eframe::egui::{
 use serde::{Deserialize, Serialize};
 
 use crate::parts;
-use crate::theme::{self, BLUE, GOLD, RED};
+use crate::rundown;
+use crate::theme::{self, BLUE, GOLD, GREEN, RED, RED_TEXT};
 use crate::web::Server;
 
 /// Parts of the width: the empty edge on both sides, and the height of a line for letters of size 1.
@@ -157,6 +158,52 @@ pub struct Line {
     pub words: String,
     /// Someone else reads it.
     pub other: bool,
+    /// It came in while the show runs.
+    pub news: bool,
+    /// Which paragraph of the script it is from.
+    pub paragraph: usize,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Tally {
+    #[default]
+    Off,
+    On,
+    Next,
+}
+
+impl Tally {
+    /// Whether the microphone is recorded is another matter, so this doesn't say "on air".
+    pub fn word(self) -> Option<(&'static str, Color32)> {
+        match self {
+            Self::Off => None,
+            Self::On => Some(("YOU ARE ON", RED)),
+            Self::Next => Some(("YOU ARE NEXT", GREEN)),
+        }
+    }
+}
+
+/// Where the show is, for one person.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Light {
+    pub tally: Tally,
+    pub segment: String,
+    /// When the segment should end.
+    pub until: Instant,
+}
+
+impl Light {
+    /// Seconds, below 0 when it is over.
+    pub fn left(&self) -> f64 {
+        let now = Instant::now();
+        self.until.saturating_duration_since(now).as_secs_f64() - now.saturating_duration_since(self.until).as_secs_f64()
+    }
+
+    /// The same but for small corrections of the clock.
+    fn agrees(&self, other: &Self) -> bool {
+        let apart = (self.left() - other.left()).abs();
+        self.tally == other.tally && self.segment == other.segment && apart < 0.3
+    }
 }
 
 /// What the screen of one person shows.
@@ -171,6 +218,7 @@ pub struct Board {
     pub version: u64,
     /// A few large words from the producer.
     pub cue: Option<String>,
+    pub light: Option<Light>,
     /// Name of the person, while the test picture is on it.
     pub test: Option<String>,
 }
@@ -192,6 +240,17 @@ impl Board {
     fn set_cue(&mut self, cue: Option<String>) {
         if self.cue != cue {
             self.cue = cue;
+            self.version += 1;
+        }
+    }
+
+    fn set_light(&mut self, light: Option<&Light>) {
+        let same = match (&self.light, light) {
+            (Some(old), Some(new)) => old.agrees(new),
+            (old, new) => old.is_none() && new.is_none(),
+        };
+        if !same {
+            self.light = light.cloned();
             self.version += 1;
         }
     }
@@ -278,6 +337,8 @@ pub struct Prompter {
     pub trying: Option<u32>,
     /// For the person with this number, and since when.
     cues: BTreeMap<u32, (String, Instant)>,
+    /// By the number of the person, while the rundown runs.
+    pub lights: BTreeMap<u32, Light>,
     /// Who gets the next one. `None`: everyone.
     pub cue_to: Option<u32>,
     pub cue_text: String,
@@ -353,6 +414,14 @@ impl Prompter {
         Some((at, scroll.running()))
     }
 
+    /// Which paragraph somebody reads now. `None` if they haven't begun.
+    pub fn paragraph(&self, who: usize) -> Option<usize> {
+        let board = lock(&self.seats.get(who)?.board);
+        let at = board.scroll.now();
+        let begun = at > 0.0 || board.scroll.running();
+        board.lines.get(at.round() as usize).filter(|_| begun).map(|l| l.paragraph)
+    }
+
     /// Goes where the clock of the hostmaster is, if it isn't there already.
     pub fn follow(&self, seconds: f64, run: bool) {
         for seat in &self.seats {
@@ -422,6 +491,7 @@ impl Prompter {
             board.set_test(test.then(|| person.name.clone()));
             let cue = self.cues.get(&person.id).filter(|(_, since)| since.elapsed().as_secs_f32() < CUE);
             board.set_cue(cue.map(|(text, _)| text.clone()));
+            board.set_light(self.lights.get(&person.id));
             let before = (board.on_air, board.mirror);
             (board.on_air, board.mirror) = (on_air, person.mirror);
             if before != (board.on_air, board.mirror) {
@@ -435,8 +505,11 @@ impl Prompter {
             // Where it was in the text; who joins later goes to where the others are.
             let (mut part, mut run) = (board.scroll.now() / board.scroll.end.max(1.0), board.scroll.since.is_some());
             let joins = seat.made_of.is_none();
+            let (line, mut same) = (board.scroll.now(), 0);
             if seat.made_of.as_ref().is_none_or(|(r, s, _)| r != reading || s != size) {
-                board.lines = Arc::new(wrap(ctx, reading, *size));
+                let new = wrap(ctx, reading, *size);
+                same = board.lines.iter().zip(&new).take_while(|(a, b)| a.words == b.words).count();
+                board.lines = Arc::new(new);
             }
             let words = reading.script.split_whitespace().count().max(1) as f64;
             board.scroll.end = board.lines.len().saturating_sub(1) as f64;
@@ -446,7 +519,8 @@ impl Prompter {
                 part = seconds * board.scroll.rate / board.scroll.end.max(1.0);
                 run = first.since.is_some();
             }
-            let at = part * board.scroll.end;
+            // What changed further down must not move what is being read.
+            let at = if !joins && line < same as f64 { line } else { part * board.scroll.end };
             board.size = *size;
             board.move_to(at, run);
             seat.made_of = Some(now);
@@ -520,19 +594,29 @@ fn speaker<'a>(paragraph: &str, all: &'a [String]) -> Option<Option<&'a str>> {
     all.iter().find(|n| n.trim().to_lowercase() == name.to_lowercase() && !name.is_empty()).map(|n| Some(n.as_str()))
 }
 
+/// Who reads news, as in "BREAKING, Alex: It rains". `Some(None)`: everyone. Whose turn it was stays as it was.
+fn breaking<'a>(paragraph: &str, all: &'a [String]) -> Option<Option<&'a str>> {
+    let who = paragraph.strip_prefix("BREAKING")?.split_once(':')?.0;
+    let Some(who) = who.strip_prefix(',') else { return who.trim().is_empty().then_some(None) };
+    all.iter().find(|n| n.trim().to_lowercase() == who.trim().to_lowercase()).map(|n| Some(n.as_str()))
+}
+
 /// Breaks the script into the lines that every screen of this person shows, whatever its shape.
 fn wrap(ctx: &Context, reading: &Reading, size: f32) -> Vec<Line> {
     const LETTERS: f32 = 20.0;
     let width = (1.0 - 2.0 * EDGE) / (size / 100.0) * LETTERS;
     let mut turn = None;
     let mut lines = Vec::new();
-    for paragraph in reading.script.trim().lines() {
-        turn = speaker(paragraph, &reading.all).unwrap_or(turn);
-        let other = turn.is_some_and(|t| t != reading.me);
+    for (number, paragraph) in reading.script.trim().lines().enumerate() {
+        let news = breaking(paragraph, &reading.all);
+        if news.is_none() {
+            turn = speaker(paragraph, &reading.all).unwrap_or(turn);
+        }
+        let other = news.unwrap_or(turn).is_some_and(|t| t != reading.me);
         let galley = ctx.fonts_mut(|f| f.layout(paragraph.to_owned(), theme::heavy(LETTERS), Color32::WHITE, width));
         lines.extend(galley.rows.iter().map(|row| {
             let words = row.glyphs.iter().map(|g| g.chr).collect::<String>().trim().to_owned();
-            Line { words, other }
+            Line { words, other, news: news.is_some(), paragraph: number }
         }));
     }
     lines
@@ -589,6 +673,7 @@ pub fn paint(ui: &Ui, area: Rect, board: &Board) {
             }
             let color = match (i as f64) < at - 0.6 {
                 true => Color32::from_gray(if text.other { 80 } else { 110 }),
+                false if text.news => GOLD.gamma_multiply(if text.other { 0.6 } else { 1.0 }),
                 false if text.other => Color32::from_gray(OTHER),
                 false => Color32::WHITE,
             };
@@ -612,6 +697,36 @@ pub fn paint(ui: &Ui, area: Rect, board: &Board) {
     shapes.push(Shape::rect_filled(bar, 0, BLUE));
     if board.on_air {
         shapes.push(Shape::circle_filled(area.right_top() + vec2(-1.0, 1.0) * area.width() * 0.025, area.width() * 0.009, RED));
+    }
+    if let Some(light) = &board.light {
+        let (size, left) = (area.width() * 0.024, light.left());
+        let color = match left {
+            l if l <= 0.0 => RED_TEXT,
+            l if l <= rundown::SOON => GOLD,
+            _ => Color32::from_gray(190),
+        };
+        ctx.fonts_mut(|fonts| {
+            // On black, as the script rolls below it.
+            let name: String = light.segment.chars().take(40).collect();
+            let text = fonts.layout_no_wrap(format!("{name}   {}", rundown::clock(left)), theme::heavy(size), color);
+            let place = Rect::from_min_size(
+                area.left_bottom() + vec2(area.width() * 0.02, -area.width() * 0.015 - text.size().y),
+                text.size(),
+            );
+            shapes.push(Shape::rect_filled(place.expand(size * 0.3), 4, Color32::BLACK));
+            shapes.push(Shape::galley(place.min, text, color));
+            if let Some((word, color)) = light.tally.word() {
+                let text = fonts.layout_no_wrap(word.to_owned(), theme::heavy(size), Color32::WHITE);
+                let corner = area.right_top() + vec2(-area.width() * 0.05, area.width() * 0.0125);
+                let place = Rect::from_min_size(corner - vec2(text.size().x, 0.0), text.size());
+                shapes.push(Shape::rect_filled(
+                    place.expand2(vec2(size * 0.5, size * 0.15)),
+                    6,
+                    color.lerp_to_gamma(Color32::BLACK, 0.35),
+                ));
+                shapes.push(Shape::galley(place.min, text, Color32::WHITE));
+            }
+        });
     }
     if let Some(cue) = &board.cue {
         let tall = (area.height() * 0.2).min(area.width() * 0.13);

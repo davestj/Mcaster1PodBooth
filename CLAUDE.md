@@ -44,6 +44,7 @@ Standalone podcast studio in Rust. Read `docs/REQUIREMENTS.md`, `docs/DESIGN.md`
   needs no history. Tests stay on 127.0.0.1; `here = true` in `net.toml` does the same for demos (`--example pair`).
 - Two programs recording together, without a microphone: two folders that know each other with `here = true`, the co-host's with
   `allowed = true`, both with `--input "Loopback Audio"`. `--record` waits until everyone is ready.
+- macOS does not draw a window that is covered. A `--screenshot` of the teleprompter waits forever until its window is in front.
 - `crates/web` is the web server. The admin area answers only on this computer, never through nginx or under another name. Pages have no
   scripts. Tests listen on 127.0.0.1 only: the firewall of macOS holds back a freshly built program on any other address.
 - `PUBLISH=folder cargo test --release -p podbooth-app publish_it -- --ignored --nocapture` does what the Publish button does, with
@@ -63,5 +64,7 @@ Versions count up by one in the last place: 0.2.2, 0.2.3, up to 0.2.99, then 0.3
 3. New screenshots into `../html/mcaster1podbooth/images/`, with made-up shows, never Dave's own.
 4. In `../ansible`: `pull-podbooth.yml`, then `deploy-podbooth.yml -e '{"notes": "What is new"}'`. It uploads what is in `dist/`, writes
    `version.json`, and checks the live answer of `api/updates.php`, which the app asks.
+- The web server remembers for up to two minutes what a file was, or that it was missing. Wait that long after a deploy before comparing
+  the downloads (seen 2027-01-01).
 - Never upload another file under a version that is already out: raise the version.
 - The app's icon is `crates/scene/src/app_icon.wgsl`. After `cargo xtask icons`, make `packaging/windows/app.ico` again too.

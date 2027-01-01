@@ -98,6 +98,19 @@ pub struct Desk {
     /// hostmaster may just have been started again.
     pub record: Option<String>,
     pub stop: Option<String>,
+    /// While the rundown runs.
+    pub running: Option<Now>,
+}
+
+/// The segment of the show that runs, as it concerns one person.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Now {
+    pub segment: String,
+    /// On the clock of the hostmaster.
+    pub ends: f64,
+    pub on: bool,
+    pub next: bool,
 }
 
 /// Whether a co-host could be recorded, as their PodBooth sees it.

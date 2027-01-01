@@ -65,6 +65,9 @@ pub fn run(options: Options) -> Result<(), String> {
             state.forced_input = options.input;
             state.record_for = options.record;
             (state.booths.open, state.backstage.open) = (options.booths, options.backstage);
+            if options.rehearse {
+                state.start_rundown();
+            }
             if let Some(cue) = &options.cue {
                 state.prompter.cue(&state.settings.prompter, cue);
             }
@@ -226,6 +229,7 @@ impl View {
             None if self.state.prompter.on => self.state.readings(),
             None => Vec::new(),
         };
+        self.state.prompter.lights = self.state.lights().into_iter().collect();
         let settings = self.state.booths.guest.as_ref().unwrap_or(&self.state.settings.prompter);
         self.state.prompter.update(ctx, settings, readings.clone(), live);
         let title = |t: Option<&String>| t.cloned().unwrap_or_default();
@@ -238,7 +242,10 @@ impl View {
             &readings,
             (&show, &episode),
             on_air,
-            &self.state.together,
+            |person, desk| {
+                self.state.together.orders(desk);
+                desk.running = self.state.running(person);
+            },
         );
         self.keys(ctx);
 
@@ -291,6 +298,9 @@ impl View {
         }
         if self.state.room == Room::Record && self.state.prompter.on && ctx.memory(|m| m.focused()).is_none() {
             self.state.prompter.keys(ctx);
+        }
+        if self.state.room == Room::Record && pressed(Key::N) {
+            self.state.go_segment(true);
         }
         if self.state.room == Room::Record && pressed(Key::R) {
             self.state.toggle_recording();

@@ -107,7 +107,7 @@ impl Together {
 }
 
 impl State {
-    fn cohost(&self) -> bool {
+    pub fn cohost(&self) -> bool {
         self.booths.net.port().is_some() && self.booths.net.config().role == Role::Cohost
     }
 

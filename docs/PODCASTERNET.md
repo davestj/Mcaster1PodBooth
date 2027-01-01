@@ -49,6 +49,11 @@ separate rooms everyone hears everyone but themselves (mix-minus).
 **Chat.** The hostmaster's PodBooth keeps the log and numbers it. A co-host says which number it saw last, and keeps what was written
 there until it comes back in the log. Private messages pass through the hostmaster's PodBooth, which doesn't show them.
 
+**Running the show.** The rundown belongs to the episode (`EpisodeInfo::rundown`), and only the hostmaster has it. `Desk.running` tells
+a booth the segment, whether its person is on or next, and when the segment ends on the hostmaster's clock. So nothing has to be sent
+every second. Breaking news is a paragraph that begins with `BREAKING:` or `BREAKING, Name:`, so it needs no message of its own.
+"You are on" follows the rundown; the red dot means that the recording runs.
+
 **Recording together.** `Desk.record` names the recording that runs, `Desk.stop` the last one that the hostmaster ended. Neither means
 go on, as the hostmaster may have failed. A co-host who allowed it records into an episode of the same name on their computer and
 notes when it began and ended on the hostmaster's clock (`Joint` in the take). The clock is asked for every two seconds, and the

@@ -481,12 +481,14 @@ fn episodes(ui: &mut Ui, state: &mut State) {
         if let Some(i) = open {
             state.open_episode(i);
         }
+        let runs = state.rundown_runs();
         let Some(episode) = state.episode.and_then(|i| state.episodes.get_mut(i)) else { return };
         ui.add_space(4.0);
         ui.separator();
         let changed = field(ui, "Title", "", &mut episode.info.title).changed()
             | parts::lines(ui, "Notes for listeners", 5, &mut episode.info.notes).changed()
-            | scripts(ui, &state.settings.prompter.people, &mut episode.info);
+            | scripts(ui, &state.settings.prompter.people, &mut episode.info)
+            | crate::rundown::segments(ui, &state.settings.prompter.people, &mut episode.info, runs);
         if changed {
             state.touch();
         }
@@ -599,6 +601,7 @@ pub fn record(ui: &mut Ui, state: &mut State, size: Size, area: Rect) {
     let tall = within(ui, "desk", desk, |ui| {
         let desk = ScrollArea::vertical().show(ui, |ui| {
             glass(ui, |ui| {
+                state.show_rundown(ui);
                 microphones(ui, state, size);
                 cameras(ui, state);
                 soundboard(ui, state);

@@ -70,6 +70,23 @@ pub struct Person {
     pub line: String,
 }
 
+/// A part of the show in its rundown.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Segment {
+    pub title: String,
+    /// As planned.
+    pub seconds: f64,
+    /// Number of the person who is on. `None`: everyone.
+    pub who: Option<u32>,
+}
+
+impl Default for Segment {
+    fn default() -> Self {
+        Self { title: String::new(), seconds: 300.0, who: None }
+    }
+}
+
 /// Which of the sounds every episode begins and ends with, by file. Empty: none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -126,6 +143,9 @@ pub struct EpisodeInfo {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub scripts: BTreeMap<String, String>,
     pub created: ZonedDateTime,
+    /// The show in segments, as it is planned.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rundown: Vec<Segment>,
     #[serde(default)]
     pub takes: Vec<Take>,
     /// Without the music of the show.
@@ -433,6 +453,7 @@ impl Show {
             script: String::new(),
             scripts: BTreeMap::new(),
             created,
+            rundown: Vec::new(),
             takes: Vec::new(),
             bare: false,
             made: None,

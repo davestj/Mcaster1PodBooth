@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 
-use crate::prompter::{Board, EDGE, LEADING, Line, OTHER, READING, Shared, lock};
+use crate::prompter::{Board, EDGE, LEADING, Line, OTHER, READING, Shared, Tally, lock};
 
 /// More than anyone puts up, and few enough to do no harm.
 const MOST: usize = 12;
@@ -131,15 +131,23 @@ will-change:transform}#here{position:absolute;left:1vw;border:solid transparent;
 border-left-color:#ffc42e;margin-top:-1.6vw}#air{position:absolute;right:1.6vw;top:1.6vw;width:1.8vw;height:1.8vw;border-radius:50%;\
 background:#ef4444;display:none}.t{position:fixed;top:0;left:0;right:0;bottom:0;border:.8vw solid #ffc42e;background:#000;\
 display:none;text-align:center;padding-top:25vh;line-height:1.3}.c{position:absolute;top:0;left:0;right:0;\
-background:#ffc42e;color:#0d2342;text-align:center;line-height:1.5;display:none;overflow:hidden}b{display:block;color:#ffc42e;margin-top:3vh}</style></head><body><div id=\"all\"><div id=\"here\"></div>\
-<div id=\"air\"></div>";
+background:#ffc42e;color:#0d2342;text-align:center;line-height:1.5;display:none;overflow:hidden}b{display:block;color:#ffc42e;margin-top:3vh}\
+u{text-decoration:none;color:#ffc42e}#seg,#on{position:absolute;font-size:2.4vw;padding:.3vw 1vw;border-radius:.6vw;display:none}\
+#seg{left:1vw;bottom:1vw;background:#000}#on{right:5vw;top:1.1vw}</style></head><body><div id=\"all\"><div id=\"here\"></div>\
+<div id=\"air\"></div><div id=\"seg\"></div><div id=\"on\"></div>";
 
 fn follow(stream: &mut TcpStream, board: &Shared, stop: &AtomicBool) -> std::io::Result<()> {
     let (mut version, mut pages) = (None, 0_u32);
     let mut lines: Option<(Arc<Vec<Line>>, f32)> = None;
-    let mut wrote = Instant::now();
+    let (mut wrote, mut told) = (Instant::now(), None);
     while !stop.load(Ordering::Relaxed) {
         let now = lock(board).clone();
+        let text = now.light.as_ref().map(|l| brief(l.left()));
+        if version == Some(now.version) && text != told {
+            stream.write_all(light(&now).as_bytes())?;
+            (told, wrote) = (text, Instant::now());
+            continue;
+        }
         if version == Some(now.version) {
             // Also how we notice that the device is gone.
             if wrote.elapsed() > Duration::from_secs(2) {
@@ -156,6 +164,8 @@ fn follow(stream: &mut TcpStream, board: &Shared, stop: &AtomicBool) -> std::io:
             lines = Some((now.lines.clone(), now.size));
         }
         stream.write_all(look(&now, pages).as_bytes())?;
+        stream.write_all(light(&now).as_bytes())?;
+        told = text;
         if now.scroll.running() {
             // First to where it is, which it has to have drawn, then on from there until the end.
             sleep(Duration::from_millis(150));
@@ -186,13 +196,64 @@ fn script(board: &Board, page: u32) -> String {
         READING * 100.0,
     );
     for line in board.lines.iter() {
-        if line.other {
-            out.push_str("<i>");
-        }
+        let (open, close) = match line {
+            Line { news: true, .. } => ("<u>", "</u>\n"),
+            Line { other: true, .. } => ("<i>", "</i>\n"),
+            _ => ("", "\n"),
+        };
+        out.push_str(open);
         escape(&line.words, &mut out);
-        out.push_str(if line.other { "</i>\n" } else { "\n" });
+        out.push_str(close);
     }
     out + "</div>"
+}
+
+/// What is left of a segment. In minutes as long as that is enough, as every change makes the page a little longer.
+fn brief(left: f64) -> String {
+    match left {
+        l if l > 60.0 => format!("{:.0} min", (l / 60.0).ceil()),
+        l if l > 0.0 => format!("{:.0} s", l.ceil()),
+        l if l > -60.0 => format!("{:.0} s over", (-l / 5.0).floor() * 5.0),
+        l => format!("{:.0} min over", (-l / 60.0).floor()),
+    }
+}
+
+fn light(board: &Board) -> String {
+    let Some(light) = &board.light else { return "<style>#seg,#on{display:none}</style>\n".to_owned() };
+    // In a style, where everything but letters and digits is written as its number.
+    let quote = |text: &str| {
+        text.chars().fold(String::new(), |mut out, c| {
+            if c.is_ascii_alphanumeric() {
+                out.push(c)
+            } else {
+                let _ = write!(out, "\\{:x} ", u32::from(c));
+            }
+            out
+        })
+    };
+    let left = light.left();
+    let color = if left <= 0.0 {
+        "#fca5a5"
+    } else if left <= crate::rundown::SOON {
+        "#ffc42e"
+    } else {
+        "#bebebe"
+    };
+    let name: String = light.segment.chars().take(40).collect();
+    let mut out = format!(
+        "<style>#seg{{display:block;color:{color}}}#seg::after{{content:\"{}\"}}",
+        quote(&format!("{name}  {}", brief(left)))
+    );
+    let _ = match light.tally {
+        Tally::Off => write!(out, "#on{{display:none}}"),
+        tally => write!(
+            out,
+            "#on{{display:block;background:{}}}#on::after{{content:\"{}\"}}",
+            if tally == Tally::On { "#b91c1c" } else { "#15803d" },
+            quote(tally.word().map_or("", |w| w.0))
+        ),
+    };
+    out + "</style>\n"
 }
 
 /// Text stays text, whatever is in it.
@@ -261,7 +322,7 @@ mod tests {
         {
             let mut b = lock(&board);
             b.size = 5.0;
-            let line = |words: &str, other| Line { words: words.into(), other };
+            let line = |words: &str, other| Line { words: words.into(), other, ..Line::default() };
             b.load(vec![line("Hello <b>you</b> & me", false), line("Second", true), line("Third", false)], 1.0);
         }
         // Only on this computer: a firewall would hold back a program it doesn't know yet, and ask.
@@ -287,6 +348,15 @@ mod tests {
             b.version += 1;
         }
         read_until(&mut stream, &mut text, ">Wrap &lt;up&gt;</div>");
+        {
+            let mut b = lock(&board);
+            let until = Instant::now() + Duration::from_secs(150);
+            b.light = Some(crate::prompter::Light { tally: Tally::Next, segment: "A\"}</style>".into(), until });
+            b.version += 1;
+        }
+        // Nothing of the title can end the style.
+        read_until(&mut stream, &mut text, "#seg::after{content:\"A\\22 \\7d \\3c \\2f style\\3e \\20 \\20 3\\20 min\"}");
+        read_until(&mut stream, &mut text, "YOU\\20 ARE\\20 NEXT");
         lock(&board).move_to(0.0, true);
         // Two lines at one a second, each 6.5 vw high.
         text.clear();
