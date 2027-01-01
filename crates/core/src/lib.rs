@@ -145,6 +145,20 @@ pub struct EpisodeInfo {
     pub published: Option<Published>,
 }
 
+/// A recording that several PodBooths made at the same time.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Joint {
+    pub recording: String,
+    /// Key of the hostmaster who asked for it. Empty if that was us.
+    pub host: String,
+    /// When our sound began and ended, on the clock of the hostmaster. 0 if it isn't known.
+    pub began: f64,
+    pub ended: f64,
+    /// For the hostmaster: who else was there, by the key of their PodBooth.
+    pub others: BTreeMap<String, String>,
+}
+
 /// One recording: a file for each microphone, all of the same moment.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Take {
@@ -173,6 +187,8 @@ pub struct Take {
     /// Changes of the camera that viewers see.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     angles: Vec<Angle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joint: Option<Joint>,
 }
 
 impl Take {
@@ -264,6 +280,9 @@ pub struct Track {
     pub file: String,
     #[serde(default)]
     pub voice: Voice,
+    /// Of another PodBooth: its key, and the name of the file there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<(String, String)>,
 }
 
 /// What a camera recorded, without sound. One that was interrupted continues in another film.
@@ -441,11 +460,19 @@ impl Episode {
             number += 1;
         }
         let tracks = names.iter().enumerate();
-        let tracks =
-            tracks.map(|(i, name)| Track { name: name.clone(), file: file(number, i, name), voice: Voice::default() }).collect();
+        let tracks = tracks
+            .map(|(i, name)| Track { name: name.clone(), file: file(number, i, name), voice: Voice::default(), from: None })
+            .collect();
         self.info.takes.push(Take { number, rate, tracks, ..Take::default() });
         self.save()?;
         self.info.takes.last().context("the take was not added")
+    }
+
+    /// A free name for a track that joins a take later.
+    pub fn track_file(&self, take: &Take, name: &str) -> String {
+        let file = |i: usize| format!("take-{:02}-{i}-{}.wav", take.number, slug(name));
+        let taken = |f: &String| take.tracks.iter().any(|t| t.file == *f) || self.folder.join(f).exists();
+        (take.tracks.len() + 1..).map(file).find(|f| !taken(f)).unwrap_or_default()
     }
 
     /// A new film of the last take. Its file is still to be written.

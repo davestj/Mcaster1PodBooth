@@ -2,7 +2,9 @@
 //! The connections: getting to know each other, and then the show.
 
 use std::collections::BTreeSet;
+use std::io::SeekFrom;
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -11,14 +13,16 @@ use anyhow::{Context, Result, bail, ensure};
 use ring::digest::{SHA256, digest};
 use ring::rand::{SecureRandom, SystemRandom};
 use rustls::pki_types::ServerName;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
+use crate::clock;
 use crate::key::{Key, hex, id};
 use crate::wire::{Line, PROTOCOL, Word};
-use crate::{Ask, Inner, Link, News, Pairing, Part, Peer, Role, Roll, lock, tidy};
+use crate::{Ask, Inner, Link, News, Offer, Pairing, Part, Peer, Role, Roll, lock, tidy};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 /// How long two people may take to look at each other's screen.
@@ -30,6 +34,8 @@ const AGAIN: Duration = Duration::from_secs(2);
 /// After pairing failed nobody can ask for so long.
 const QUIET: Duration = Duration::from_secs(10);
 const MOST: usize = 16;
+/// Bytes of a recording that go out at once.
+const PIECE: usize = 256 << 10;
 
 static NUMBER: AtomicU64 = AtomicU64::new(1);
 
@@ -75,9 +81,9 @@ impl Talk {
         Self { inner, accept: key.server.clone().into(), connect: key.client.clone().into() }
     }
 
-    fn hello(&self, them: &str, pair: bool) -> Word {
+    fn hello(&self, them: &str, pair: bool, carry: bool) -> Word {
         let config = self.inner.config();
-        Word::Hello { protocol: PROTOCOL, name: config.name, role: config.role, known: self.inner.knows(them), pair }
+        Word::Hello { protocol: PROTOCOL, name: config.name, role: config.role, known: self.inner.knows(them), pair, carry }
     }
 
     // As a co-host: waits for the hostmaster.
@@ -103,14 +109,20 @@ impl Talk {
         let tls = timeout(PATIENCE, self.accept.accept(stream)).await??;
         let them = tls.get_ref().1.peer_certificates().and_then(|c| c.first()).map(id).context("no key")?;
         let mut line = Line::new(tls);
-        line.say(&self.hello(&them, false)).await?;
-        let Word::Hello { protocol, name, role, known, pair } = line.hear(PATIENCE).await? else { bail!("no greeting") };
+        line.say(&self.hello(&them, false, false)).await?;
+        let Word::Hello { protocol, name, role, known, pair, carry } = line.hear(PATIENCE).await? else { bail!("no greeting") };
         let (inner, name) = (&self.inner, tidy(&name));
         if protocol != PROTOCOL || role != Role::Hostmaster || inner.config().role != Role::Cohost {
             // They see the same from our greeting, and say it to their person.
+            line.part().await;
             return Ok(());
         }
         let mut other = Other { id: them, name, line };
+        if carry {
+            // Only for the hostmaster whose show this is.
+            let ours = known && inner.knows(&other.id) && lock(&inner.host).as_ref().is_some_and(|(host, _)| *host == other.id);
+            return if ours { self.hand_out(other).await } else { Ok(()) };
+        }
         let elsewhere = lock(&inner.host).as_ref().is_some_and(|(host, _)| *host != other.id);
         if elsewhere {
             other.line.refuse("It is in another show at the moment.").await;
@@ -140,6 +152,31 @@ impl Talk {
         }
         self.remember(&other, None)?;
         self.take_part(other).await
+    }
+
+    /// Gives recordings to the hostmaster, as long as they ask.
+    async fn hand_out(&self, mut other: Other) -> Result<()> {
+        other.line.befriend();
+        while let Word::Want { recording, file, from } = other.line.hear(SILENCE).await? {
+            let path = lock(&self.inner.shelf).get(&(recording, file)).cloned();
+            let Some(mut file) = (match path {
+                Some(path) => tokio::fs::File::open(path).await.ok(),
+                None => None,
+            }) else {
+                other.line.refuse("This recording is not there any more.").await;
+                return Ok(());
+            };
+            other.line.say(&Word::Sending { size: file.metadata().await?.len() }).await?;
+            file.seek(SeekFrom::Start(from)).await?;
+            loop {
+                let mut piece = Vec::with_capacity(PIECE);
+                if (&mut file).take(PIECE as u64).read_to_end(&mut piece).await? == 0 {
+                    break;
+                }
+                other.line.say(&Word::Data(piece)).await?;
+            }
+        }
+        Ok(())
     }
 
     /// Takes what the hostmaster sends, until the connection ends.
@@ -177,7 +214,15 @@ impl Talk {
         let mut heard = Instant::now();
         // What we wrote goes out once in each connection, until the log has it.
         let mut wrote = BTreeSet::new();
+        // Another hostmaster, or the same one started again, has another clock.
+        *lock(&inner.clock) = clock::Clock::default();
+        let mut told = None;
         loop {
+            let own = lock(&inner.own).clone();
+            if told.as_ref() != Some(&own) {
+                other.line.say(&Word::Ready(own.clone())).await?;
+                told = Some(own);
+            }
             let drafts = lock(&inner.chat).drafts.clone();
             for draft in drafts {
                 if wrote.insert(draft.key.clone()) {
@@ -195,6 +240,10 @@ impl Talk {
                                 chat.last
                             };
                             other.line.say(&Word::Seen { log, number }).await?;
+                        }
+                        Word::Time { at, here } => {
+                            lock(&inner.clock).answer(at, here, clock::seconds(Instant::now()));
+                            continue;
                         }
                         Word::Chat(message) => lock(&inner.chat).take(message, &inner.me),
                         Word::Nobody { key } => {
@@ -227,6 +276,7 @@ impl Talk {
                 }
                 _ = pulse.tick() => {
                     other.line.say(&Word::Alive).await?;
+                    other.line.say(&Word::Ask { at: clock::seconds(Instant::now()) }).await?;
                     ensure!(heard.elapsed() < SILENCE, "nothing was heard");
                 }
                 _ = bell.changed() => {}
@@ -268,6 +318,54 @@ impl Talk {
         }
     }
 
+    /// A recording from a booth, over a connection of its own so that cues and chat don't wait for it.
+    pub async fn fetch(self, addresses: Vec<SocketAddr>, who: String, offer: Offer, to: PathBuf, number: u64) {
+        let result = self.bring(addresses, &who, &offer, &to, number).await.map_err(|e| format!("{e:#}"));
+        {
+            let mut fetch = lock(&self.inner.fetch);
+            if fetch.number == number {
+                fetch.result = Some(result);
+            }
+        }
+        self.inner.changed();
+    }
+
+    async fn bring(&self, addresses: Vec<SocketAddr>, who: &str, offer: &Offer, to: &Path, number: u64) -> Result<()> {
+        let (mut other, _) = self.meet(addresses, Some(who), false, true).await?;
+        other.line.befriend();
+        let mut file = tokio::fs::File::options().create(true).append(true).open(to).await?;
+        let mut done = file.metadata().await?.len();
+        if done > offer.size {
+            file.set_len(0).await?;
+            done = 0;
+        }
+        let (recording, name) = (offer.recording.clone(), offer.file.clone());
+        other.line.say(&Word::Want { recording, file: name, from: done }).await?;
+        match other.line.hear(SILENCE).await? {
+            Word::Sending { size } => ensure!(size == offer.size, "the recording changed there"),
+            Word::No { why } => bail!(tidy_reason(&why)),
+            _ => bail!("it has no recordings"),
+        }
+        let mut shown = Instant::now();
+        while done < offer.size {
+            let Word::Data(piece) = other.line.hear(SILENCE).await? else { bail!("the recording broke off") };
+            done += piece.len() as u64;
+            ensure!(!piece.is_empty() && done <= offer.size, "the recording is not as long as it should be");
+            file.write_all(&piece).await?;
+            {
+                let mut fetch = lock(&self.inner.fetch);
+                ensure!(fetch.number == number, "another recording is fetched now");
+                fetch.done = done;
+            }
+            if shown.elapsed() > Duration::from_millis(200) {
+                shown = Instant::now();
+                self.inner.changed();
+            }
+        }
+        file.sync_all().await?;
+        Ok(())
+    }
+
     /// Because a person asked for it, so they hear when it doesn't work.
     pub async fn pair(self, addresses: Vec<SocketAddr>, who: Option<String>) {
         if let Err(e) = self.go(addresses, who, true).await {
@@ -277,7 +375,7 @@ impl Talk {
 
     async fn go(&self, addresses: Vec<SocketAddr>, who: Option<String>, pair: bool) -> Result<()> {
         let inner = &self.inner;
-        let met = self.meet(addresses, who.as_deref(), pair).await;
+        let met = self.meet(addresses, who.as_deref(), pair, false).await;
         let (other, address) = match met {
             Ok(met) => met,
             Err(e) => {
@@ -310,7 +408,7 @@ impl Talk {
     }
 
     /// Connects, and pairs if both don't know each other yet.
-    async fn meet(&self, addresses: Vec<SocketAddr>, who: Option<&str>, pair: bool) -> Result<(Other, SocketAddr)> {
+    async fn meet(&self, addresses: Vec<SocketAddr>, who: Option<&str>, pair: bool, carry: bool) -> Result<(Other, SocketAddr)> {
         let inner = &self.inner;
         let mut reached = None;
         for address in addresses {
@@ -328,7 +426,7 @@ impl Talk {
         ensure!(them != inner.me, "That is this PodBooth itself.");
         ensure!(who.is_none_or(|w| w == them), "Another PodBooth is at this address now.");
         let mut line = Line::new(tls);
-        line.say(&self.hello(&them, pair)).await?;
+        line.say(&self.hello(&them, pair, carry)).await?;
         let Word::Hello { protocol, name, role, known, .. } = line.hear(PATIENCE).await? else { bail!(strange) };
         let name = tidy(&name);
         ensure!(protocol == PROTOCOL, "{name} runs another version of PodBooth. Update both.");
@@ -400,6 +498,12 @@ impl Talk {
                     heard = Instant::now();
                     match word.context("closed")? {
                         Word::No { why } => return Ok(tidy_reason(&why)),
+                        Word::Ask { at } => other.line.say(&Word::Time { at, here: clock::seconds(Instant::now()) }).await?,
+                        Word::Ready(mut ready) => {
+                            ready.tidy();
+                            lock(&inner.ready).insert(other.id.clone(), ready);
+                            inner.changed();
+                        }
                         Word::Seen { log: theirs, number } => seen = Some(if theirs == log { number } else { 0 }),
                         Word::Say { key, to, text } => {
                             // The name is the one we gave them, and it can only go to somebody in the show.

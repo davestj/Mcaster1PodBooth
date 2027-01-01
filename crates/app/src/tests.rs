@@ -757,11 +757,9 @@ fn until(what: &str, both: &mut [&mut Harness<'static, Option<View>>; 2], mut lo
     panic!("never happened: {what}");
 }
 
-#[test]
-fn a_cohost_reads_on_their_own_podbooth() {
-    use crate::prompter::{BOOTH, WINDOW};
-    let (here, there) = (folder("host"), folder("cohost"));
-    let (mut host, mut alex) = (window(&here, 1180.0, 760.0), window(&there, 1180.0, 760.0));
+/// The hostmaster with an episode, and a co-host, who know each other.
+fn two_booths(here: &std::path::Path, there: &std::path::Path) -> [Harness<'static, Option<View>>; 2] {
+    let (mut host, mut alex) = (window(here, 1180.0, 760.0), window(there, 1180.0, 760.0));
     type_in(&mut host, "Name of the show", "Friday Night Talk");
     click(&mut host, "Create show");
     type_in(&mut host, "Title of the new episode", "Pilot");
@@ -786,6 +784,14 @@ fn a_cohost_reads_on_their_own_podbooth() {
     until("they know each other", &mut [&mut host, &mut alex], |a, b| {
         a.booths.paired().len() == 1 && b.booths.net.hostmaster().is_some()
     });
+    [host, alex]
+}
+
+#[test]
+fn a_cohost_reads_on_their_own_podbooth() {
+    use crate::prompter::{BOOTH, WINDOW};
+    let (here, there) = (folder("host"), folder("cohost"));
+    let [mut host, mut alex] = two_booths(&here, &there);
     host.run_steps(3);
     host.get_by_label("Laptop of Alex");
     click(&mut host, "Who sits at Laptop of Alex");
@@ -845,6 +851,61 @@ fn a_cohost_reads_on_their_own_podbooth() {
     until("the cue is over", &mut [&mut host, &mut alex], |_, b| b.booths.cue().is_none());
     state(&mut host).prompter.on = false;
     until("it is closed again", &mut [&mut host, &mut alex], |_, b| !b.prompter.on && b.booths.guest.is_none());
+    drop((host, alex));
+    for at in [here, there] {
+        std::fs::remove_dir_all(at).unwrap();
+    }
+}
+
+#[test]
+fn the_recording_of_a_cohost_is_lined_up() {
+    let (here, there) = (folder("joint-host"), folder("joint-cohost"));
+    let [mut host, mut alex] = two_booths(&here, &there);
+    let other = state(&mut host).booths.paired()[0].id.clone();
+    let main = state(&mut alex).booths.net.host().unwrap();
+    // A click at 103 seconds of the hostmaster's clock. Alex began 1.25 seconds later, with another sample rate.
+    let record = |state: &mut State, rate: u32, began: f64, joint: podbooth_core::Joint, name: &str| {
+        let episode = &mut state.episodes[0];
+        let take = episode.begin_take(rate, &[name.into()]).unwrap().clone();
+        let mut writer = TakeWriter::create(&episode.paths(&take)[0], 1, rate).unwrap();
+        let click = ((103.0 - began) * f64::from(rate)).round() as usize;
+        let sound: Vec<i32> = (0..rate as usize * 6).map(|i| if i.abs_diff(click) < 20 { 4_000_000 } else { 0 }).collect();
+        writer.write(&sound).unwrap();
+        writer.finish().unwrap();
+        let take = episode.info.takes.last_mut().unwrap();
+        (take.frames, take.complete, take.joint) = (u64::from(rate) * 6, true, Some(podbooth_core::Joint { began, ..joint }));
+        state.joint_done(1, None);
+        state.show_take(Some(1));
+    };
+    let joint = podbooth_core::Joint { recording: "one".into(), ..Default::default() };
+    let others = [(other, "Alex".to_owned())].into();
+    record(state(&mut host), 48_000, 100.0, podbooth_core::Joint { others, ..joint.clone() }, "Kim");
+    state(&mut host).room = Room::Edit;
+    host.run_steps(3);
+    host.get_by_label_contains("Still to come: Alex");
+    // Alex's PodBooth has an episode of the same name, made for this.
+    state(&mut alex).sit_down("Friday Night Talk", "Pilot").unwrap();
+    record(state(&mut alex), 44_100, 101.25, podbooth_core::Joint { host: main, ..joint }, "Host");
+    until("it is there", &mut [&mut host, &mut alex], |a, _| a.episodes[0].info.takes[0].tracks.len() == 2);
+    host.run_steps(3);
+    assert!(host.query_by_label_contains("Still to come").is_none());
+    let state = state(&mut host);
+    let episode = &state.episodes[0];
+    let take = &episode.info.takes[0];
+    assert_eq!((take.tracks[1].name.as_str(), take.seconds()), ("Alex", 6.0));
+    for path in episode.paths(take) {
+        let (mut reader, mut sound) = (podbooth_codecs::TakeReader::open(&path).unwrap(), Vec::new());
+        assert_eq!((reader.rate, reader.frames), (48_000, 48_000 * 6));
+        reader.read(48_000 * 6, &mut sound).unwrap();
+        let loud: Vec<usize> = sound.iter().enumerate().filter(|(_, s)| s.abs() > 0.24).map(|(i, _)| i).collect();
+        let middle = (loud[0] + loud[loud.len() - 1]) / 2;
+        assert!(middle.abs_diff(48_000 * 3) <= 2, "{}: {middle}", path.display());
+    }
+    let left: Vec<_> = std::fs::read_dir(&episode.folder).unwrap().map(|f| f.unwrap().file_name()).collect();
+    assert!(left.iter().all(|f| !f.to_string_lossy().contains("incoming")), "{left:?}");
+    // It stays away from what comes again, and is saved.
+    let saved = podbooth_core::Show::all(&state.library()).0[0].episodes().0[0].info.takes[0].tracks.len();
+    assert_eq!(saved, 2);
     drop((host, alex));
     for at in [here, there] {
         std::fs::remove_dir_all(at).unwrap();

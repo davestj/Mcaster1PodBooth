@@ -253,6 +253,18 @@ fn guest(ui: &mut Ui, state: &mut State) {
     });
 }
 
+/// As a co-host: whether the hostmaster records us.
+fn permission(ui: &mut Ui, state: &mut State) {
+    if state.booths.net.part().is_none() {
+        return;
+    }
+    ui.separator();
+    state.booths.permission(ui);
+    if let Some(trouble) = state.together.trouble() {
+        ui.label(RichText::new(format!("The hostmaster records, but this PodBooth doesn't: {trouble}")).color(RED_TEXT));
+    }
+}
+
 fn teleprompter(ui: &mut Ui, state: &mut State) {
     if state.booths.guest.is_some() {
         return guest(ui, state);
@@ -590,6 +602,8 @@ pub fn record(ui: &mut Ui, state: &mut State, size: Size, area: Rect) {
                 microphones(ui, state, size);
                 cameras(ui, state);
                 soundboard(ui, state);
+                state.everyone(ui);
+                permission(ui, state);
                 teleprompter(ui, state);
             })
         });
@@ -907,6 +921,7 @@ pub fn edit(ui: &mut Ui, state: &mut State, area: Rect) {
                         }
                     }
                 });
+                state.still_missing(ui, &take);
                 films(ui, state, &take);
                 cutting(ui, state, &take);
                 let (count, open) = (take.tracks.len() as f32, area.width() >= 780.0);
@@ -1227,6 +1242,7 @@ fn sound(ui: &mut Ui, state: &mut State) {
                 parts::time(state.sound().map_or(0.0, |s| s.seconds()))
             ),
         );
+        state.still_missing(ui, &take);
         if state.plan.is_some() {
             dim(ui, "Publishing is under way.");
             return;

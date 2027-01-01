@@ -11,13 +11,14 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use crate::chat::{Member, Message};
-use crate::{Desk, Role};
+use crate::{Desk, Ready, Role};
 
 /// Rises when older booths would misunderstand us. New words alone don't need that, they are skipped.
 pub const PROTOCOL: u32 = 1;
 /// Who isn't known yet has little to say.
 const STRANGER: usize = 4 << 10;
 const FRIEND: usize = 4 << 20;
+const DATA: u32 = 1 << 31;
 const PATIENCE: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -29,6 +30,9 @@ pub enum Word {
         role: Role,
         known: bool,
         pair: bool,
+        /// Only to fetch recordings, beside the connection that is there.
+        #[serde(default)]
+        carry: bool,
     },
     /// Fingerprint of our secret, so that nobody can pick theirs to fit ours.
     Commit {
@@ -51,6 +55,27 @@ pub enum Word {
     /// You have no part in the show at the moment.
     Free,
     Alive,
+    /// What time is it there? With ours, to recognize the answer.
+    Ask {
+        at: f64,
+    },
+    Time {
+        at: f64,
+        here: f64,
+    },
+    Ready(Ready),
+    /// A recording, from a byte on. The answer is its size, and then the bytes.
+    Want {
+        recording: String,
+        file: String,
+        from: u64,
+    },
+    Sending {
+        size: u64,
+    },
+    /// Not as text: the first bit of the length marks it.
+    #[serde(skip)]
+    Data(Vec<u8>),
     /// The log of the chat that the hostmaster keeps.
     Log {
         log: String,
@@ -106,10 +131,11 @@ impl Line {
     }
 
     pub async fn say(&mut self, word: &Word) -> Result<()> {
-        let text = serde_json::to_vec(word)?;
-        ensure!(text.len() <= FRIEND, "the script is too long to send");
-        let mut all = u32::try_from(text.len())?.to_be_bytes().to_vec();
-        all.extend(text);
+        let text = if let Word::Data(_) = word { Vec::new() } else { serde_json::to_vec(word)? };
+        let (bytes, mark) = if let Word::Data(data) = word { (data, DATA) } else { (&text, 0) };
+        ensure!(bytes.len() <= FRIEND, "the script is too long to send");
+        let mut all = (u32::try_from(bytes.len())? | mark).to_be_bytes().to_vec();
+        all.extend(bytes);
         let send = async {
             self.out.write_all(&all).await?;
             self.out.flush().await
@@ -124,7 +150,17 @@ impl Line {
     /// Says why, and waits until it is out.
     pub async fn refuse(&mut self, why: &str) {
         let _ = self.say(&Word::No { why: why.to_owned() }).await;
-        let _ = timeout(Duration::from_secs(1), self.out.shutdown()).await;
+        self.part().await;
+    }
+
+    /// Ends the connection, but not before the other side has read everything: with something of theirs unread, Windows would
+    /// throw away our last words.
+    pub async fn part(&mut self) {
+        let wait = async {
+            let _ = self.out.shutdown().await;
+            while self.words.recv().await.is_some() {}
+        };
+        let _ = timeout(Duration::from_secs(1), wait).await;
     }
 }
 
@@ -135,10 +171,14 @@ impl Drop for Line {
 }
 
 async fn read(input: &mut (impl AsyncRead + Unpin), most: impl Fn() -> usize) -> Result<Word> {
-    let length = input.read_u32().await? as usize;
+    let length = input.read_u32().await?;
+    let (length, data) = ((length & !DATA) as usize, length & DATA != 0);
     ensure!(length <= most(), "too long");
     let mut text = vec![0; length];
     input.read_exact(&mut text).await?;
+    if data {
+        return Ok(Word::Data(text));
+    }
     Ok(serde_json::from_slice(&text)?)
 }
 

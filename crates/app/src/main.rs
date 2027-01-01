@@ -18,6 +18,7 @@ mod studio;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod together;
 mod updates;
 mod web;
 mod window;

@@ -142,7 +142,8 @@ impl Running {
 impl Drop for Running {
     fn drop(&mut self) {
         if let Some(runtime) = self.runtime.take() {
-            runtime.shutdown_background();
+            // Waits until the port is free again, or a new start would take us for another program.
+            runtime.shutdown_timeout(Duration::from_secs(1));
         }
     }
 }

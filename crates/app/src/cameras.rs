@@ -139,6 +139,12 @@ impl Cameras {
         }
     }
 
+    /// Bytes that are free.
+    pub fn free(&mut self, folder: &Path) -> Option<u64> {
+        self.measure(folder);
+        self.free.map(|f| f.0)
+    }
+
     pub fn tight(&self) -> bool {
         self.free.is_some_and(|(free, _)| free < RESERVE)
     }

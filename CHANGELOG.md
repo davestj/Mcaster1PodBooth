@@ -1,5 +1,17 @@
 # What's new in Mcaster1PodBooth
 
+## 0.2.6-alpha - 2027-01-01
+
+- Recording together: the hostmaster presses Record once, and every PodBooth of the show starts and stops. Each one records its own
+  microphones in full quality, also while the connection is gone.
+- Afterwards the recordings come to the hostmaster by themselves, and go on where they were after an interruption. They are lined up
+  to the hostmaster's own, also when microphones run at different sample rates or not equally fast, and appear as tracks in Edit.
+- A co-host has to allow it first, in PodCasterNet or in Record, and can stop at any time.
+- Ready check in Record: each co-host's microphone, its level, and the time that fits on their disk.
+- Fixed: after changing the name, the role or the port, PodCasterNet and the web server sometimes said that another program uses the
+  port.
+- Fixed: on Windows, the reason why a PodBooth turned another one away could get lost.
+
 ## 0.2.5-alpha - 2026-12-31
 
 - Backstage: a chat for everyone in the show, which listeners never see. Write to all, or privately to one person. What is written

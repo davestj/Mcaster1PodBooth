@@ -222,7 +222,7 @@ mod tests {
     use crate::{Film, Track, Voice};
 
     fn take() -> Take {
-        let track = |name: &str| Track { name: name.into(), file: String::new(), voice: Voice::default() };
+        let track = |name: &str| Track { name: name.into(), file: String::new(), voice: Voice::default(), from: None };
         let film = |name: &str, camera: &str| Film { name: name.into(), camera: camera.into(), ..Film::default() };
         // The camera of the guest was interrupted once.
         let films = vec![film("host", "a"), film("Guest", "b"), film("Guest", "b")];

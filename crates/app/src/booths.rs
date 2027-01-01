@@ -11,6 +11,7 @@ use podbooth_web::{PORTS, own_address};
 use crate::parts::{self, dim};
 use crate::prompter::{self, Person, Prompter, Reading};
 use crate::theme::{self, DIM, GOLD, GREEN, RED_TEXT};
+use crate::together::Together;
 
 pub struct Booths {
     pub net: Net,
@@ -109,6 +110,7 @@ impl Booths {
         readings: &[Reading],
         show: (&str, &str),
         on_air: bool,
+        together: &Together,
     ) {
         if self.guest.is_some() {
             if let Some(part) = self.net.part() {
@@ -122,7 +124,7 @@ impl Booths {
         let all: Vec<String> = settings.people.iter().map(|p| p.name.clone()).collect();
         let desks = settings.people.iter().enumerate().filter_map(|(i, person)| {
             let (at, run) = prompter.clock(i).unwrap_or_default();
-            let desk = Desk {
+            let mut desk = Desk {
                 show: show.0.to_owned(),
                 episode: show.1.to_owned(),
                 person: person.name.clone(),
@@ -134,7 +136,9 @@ impl Booths {
                 on_air,
                 test: prompter.names,
                 cue: prompter.cue_for(person.id).unwrap_or_default().to_owned(),
+                ..Desk::default()
             };
+            together.orders(&mut desk);
             Some((person.booth()?.to_owned(), desk, Roll::new(at, run)))
         });
         self.net.share(desks.collect());
@@ -251,6 +255,7 @@ impl Booths {
                 );
             }
         }
+        self.permission(ui);
         if let (Some(here), Some(port)) = (own_address(), self.net.port()) {
             dim(ui, format!("If it isn't in the list there, type this address: {here}:{port}"));
         }
@@ -259,6 +264,16 @@ impl Booths {
                 ui.label(format!("Knows {}", peer.name));
                 self.forget(ui, &peer.id, &peer.name);
             });
+        }
+    }
+
+    /// Whether the hostmaster may record us. Nobody else can decide that.
+    pub fn permission(&mut self, ui: &mut Ui) {
+        let mut allowed = self.net.config().allowed;
+        let about = "Your microphones, and the cameras that you switched on in Record. It stays on this computer, and the \
+                     hostmaster gets a copy of the sound. You can stop it at any time.";
+        if ui.checkbox(&mut allowed, "The hostmaster may start and stop my recording").on_hover_text(about).changed() {
+            self.net.allow(allowed);
         }
     }
 

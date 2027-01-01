@@ -54,6 +54,8 @@ pub struct Take {
     pub frames: u64,
     /// When the first sample was captured, on the clock shared with playback.
     pub started: i64,
+    /// The same for its end. The device's own clock is not exactly as fast as ours.
+    pub ended: i64,
     /// Frames replaced by silence because the disk writer fell behind.
     pub lost_frames: u64,
     /// Glitches the driver itself reported.
@@ -68,6 +70,11 @@ pub struct Take {
 impl Take {
     pub fn seconds(&self) -> f64 {
         self.frames as f64 / self.input.rate as f64
+    }
+
+    /// When it began and ended.
+    pub fn moments(&self) -> Option<(Instant, Instant)> {
+        Some((crate::instant(self.started)?, crate::instant(self.ended)?))
     }
 }
 
@@ -223,6 +230,8 @@ struct Writing {
     files: Vec<File>,
     left: Option<u64>,
     started: i64,
+    /// Frames that came from the device before.
+    before: u64,
     lost_before: u64,
     xruns_before: u32,
 }
@@ -237,6 +246,7 @@ struct File {
 impl Writing {
     fn finish(self, input: &InputFormat, shared: &Shared) -> Result<Vec<Take>> {
         let (started, lost_before, xruns_before) = (self.started, self.lost_before, self.xruns_before);
+        let (before, origin) = (self.before, shared.origin.load(Relaxed));
         let one = |f: File| {
             let frames = f.writer.finish().with_context(|| format!("finishing {}", f.path.display()))?;
             Ok(Take {
@@ -244,6 +254,7 @@ impl Writing {
                 input: InputFormat { channels: f.channels.len() as u16, ..input.clone() },
                 frames,
                 started,
+                ended: origin + ((before + frames) as f64 / input.rate as f64 * 1e9) as i64,
                 lost_frames: shared.lost_frames.load(Relaxed) - lost_before,
                 xruns: shared.xruns.load(Relaxed) - xruns_before,
                 callback_frames: shared.callback_frames.load(Relaxed),
@@ -423,6 +434,7 @@ fn work(settings: &InputSettings, orders: &Receiver<Command>, tell: &Sender<Even
                 files,
                 left,
                 started,
+                before: read,
                 lost_before: shared.lost_frames.load(Relaxed),
                 xruns_before: shared.xruns.load(Relaxed),
             });

@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use podbooth_net::{Desk, Link, Net, Role, Roll};
+use podbooth_net::{Desk, Link, Net, Offer, Ready, Role, Roll};
 
 struct Booth {
     net: Net,
@@ -224,4 +224,73 @@ fn everyone_talks_backstage_and_nothing_gets_lost() {
     host.net.say(None, "Three minutes");
     until("the last one is there", || texts(&lee).last().filter(|t| *t == "Main: Three minutes").map(|_| ()));
     assert_eq!((texts(&lee).len(), texts(&host).len()), (6, 5));
+}
+
+#[test]
+fn the_hostmaster_sees_who_is_ready_and_both_have_the_same_time() {
+    let mut host = booth("Main", Role::Hostmaster);
+    let alex = booth("Alex", Role::Cohost);
+    pair(&host, &alex);
+    let ready = Ready { allowed: true, device: "Microphone".into(), hours: Some(9), ..Ready::default() };
+    alex.net.ready(ready.clone());
+    until("the hostmaster knows", || host.net.booths().into_iter().find(|b| b.ready.as_ref() == Some(&ready)));
+    // Both are one program here, so their clocks are the same one.
+    let now = Instant::now();
+    let theirs = until("the time is known", || alex.net.show_time(now));
+    assert!((theirs - host.net.show_time(now).unwrap()).abs() < 0.02, "{theirs}");
+
+    let id = id(&host, "Alex");
+    let recording = |record: Option<&str>, stop: Option<&str>| {
+        vec![(
+            id.clone(),
+            Desk { record: record.map(Into::into), stop: stop.map(Into::into), ..desk("Alex", "") },
+            Roll::new(0.0, false),
+        )]
+    };
+    host.net.share(recording(Some("one"), None));
+    until("Alex is told to record", || alex.net.part().filter(|p| p.desk.record.as_deref() == Some("one")));
+    // The computer of the hostmaster fails: nobody says stop.
+    // Each time its port has to be free again at once. No other test looks for one up there.
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    for _ in 0..10 {
+        host.net.set(|c| c.port = port);
+        assert_eq!((&host.net.problem, host.net.port()), (&None, Some(port)));
+    }
+    host.net.share(recording(None, None));
+    until("Alex is connected again", || alex.net.part().filter(|p| !p.lost && p.desk.record.is_none()));
+    assert_eq!(alex.net.part().unwrap().desk.stop, None);
+    host.net.share(recording(None, Some("one")));
+    until("Alex is told to stop", || alex.net.part().filter(|p| p.desk.stop.as_deref() == Some("one")));
+}
+
+#[test]
+fn recordings_come_to_the_hostmaster() {
+    let (host, alex) = (booth("Main", Role::Hostmaster), booth("Alex", Role::Cohost));
+    pair(&host, &alex);
+    let folder = std::env::temp_dir().join(format!("podbooth-fetch-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let sound: Vec<u8> = (0..3_000_000u32).map(|n| (n.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
+    let (from, to) = (folder.join("take.wav"), folder.join("fetched"));
+    std::fs::write(&from, &sound).unwrap();
+    let offer = Offer { recording: "one".into(), file: "take.wav".into(), size: sound.len() as u64, began: 5.0, ended: 9.0 };
+    alex.net.offer([(("one".into(), "take.wav".into()), from)].into());
+    let odd = Offer { file: "x".repeat(400), ..offer.clone() };
+    alex.net.ready(Ready { offers: vec![offer.clone(), odd], ..Ready::default() });
+    let offers = until("it is offered", || host.net.booths().into_iter().find_map(|b| b.ready).filter(|r| !r.offers.is_empty()));
+    assert!(offers.offers.len() == 1 && offers.offers[0] == offer);
+    let id = id(&host, "Alex");
+    let fetch = |offer: &Offer| {
+        host.net.fetch(&id, offer, to.clone());
+        until("it is fetched", || host.net.fetched().and_then(|f| f.result))
+    };
+    // It broke off last time.
+    std::fs::write(&to, &sound[..1_234_567]).unwrap();
+    assert_eq!(fetch(&offer), Ok(()));
+    assert!(std::fs::read(&to).unwrap() == sound);
+    // Nothing but what is offered.
+    let other = Offer { file: "../../net-key.pem".into(), ..offer };
+    std::fs::remove_file(&to).unwrap();
+    assert!(fetch(&other).is_err());
+    assert_eq!(std::fs::metadata(&to).unwrap().len(), 0);
+    std::fs::remove_dir_all(folder).unwrap();
 }

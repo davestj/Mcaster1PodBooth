@@ -42,6 +42,8 @@ Standalone podcast studio in Rust. Read `docs/REQUIREMENTS.md`, `docs/DESIGN.md`
 - `crates/net` is PodCasterNet. A PodBooth is known by its key (`net-key.pem`), never by name or address. What others send is only
   taken after pairing, and every text of theirs is trimmed. The hostmaster's state is compared and sent, not queued, so a new connection
   needs no history. Tests stay on 127.0.0.1; `here = true` in `net.toml` does the same for demos (`--example pair`).
+- Two programs recording together, without a microphone: two folders that know each other with `here = true`, the co-host's with
+  `allowed = true`, both with `--input "Loopback Audio"`. `--record` waits until everyone is ready.
 - `crates/web` is the web server. The admin area answers only on this computer, never through nginx or under another name. Pages have no
   scripts. Tests listen on 127.0.0.1 only: the firewall of macOS holds back a freshly built program on any other address.
 - `PUBLISH=folder cargo test --release -p podbooth-app publish_it -- --ignored --nocapture` does what the Publish button does, with

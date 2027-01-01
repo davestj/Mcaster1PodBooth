@@ -69,6 +69,11 @@ pub fn outlines(files: Vec<PathBuf>, count: usize) -> Job<Vec<Vec<f32>>> {
     Job::start(move |_| files.iter().map(|f| podbooth_codecs::outline(f, count).unwrap_or_default()).collect())
 }
 
+/// A recording of another PodBooth, so that it fits to ours.
+pub fn line_up(from: PathBuf, theirs: (f64, f64), to: PathBuf, ours: podbooth_codecs::Place) -> Job<anyhow::Result<()>> {
+    Job::start(move |progress| podbooth_codecs::fit(&from, theirs, &to, ours, progress))
+}
+
 pub fn finish(show: Show, episode: Episode, take: Take) -> Job<anyhow::Result<Finished>> {
     Job::start(move |progress| {
         let sound = Sound::new(&show, &episode, &take);

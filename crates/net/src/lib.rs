@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod chat;
+mod clock;
 mod find;
 mod key;
 mod talk;
@@ -12,7 +13,7 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -46,6 +47,8 @@ pub struct Config {
     pub port: u16,
     /// Stays inside this computer, for trying it out with two of them.
     pub here: bool,
+    /// As a co-host: the hostmaster may start and stop our recording.
+    pub allowed: bool,
     /// Whose numbers were compared.
     pub peers: Vec<Peer>,
 }
@@ -55,7 +58,7 @@ impl Default for Config {
         let host = gethostname::gethostname().to_string_lossy().into_owned();
         let name = tidy(&host.split('.').next().unwrap_or_default().replace('-', " "));
         let name = if name.is_empty() { "PodBooth".to_owned() } else { name };
-        Self { on: false, name, role: Role::default(), port: 0, here: false, peers: Vec::new() }
+        Self { on: false, name, role: Role::default(), port: 0, here: false, allowed: false, peers: Vec::new() }
     }
 }
 
@@ -91,6 +94,59 @@ pub struct Desk {
     pub test: bool,
     /// Large on their screen, such as "Wrap up", for as long as it stands here.
     pub cue: String,
+    /// The recording that runs now, or the last one that the hostmaster ended. Neither means: go on with what you do, as the
+    /// hostmaster may just have been started again.
+    pub record: Option<String>,
+    pub stop: Option<String>,
+}
+
+/// Whether a co-host could be recorded, as their PodBooth sees it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ready {
+    pub allowed: bool,
+    pub problem: Option<String>,
+    /// The microphone, and how loud it is, in a word.
+    pub device: String,
+    pub level: String,
+    /// Time that fits on the disk.
+    pub hours: Option<u32>,
+    /// Which recording of the hostmaster runs there.
+    pub recording: Option<String>,
+    /// What can be fetched.
+    pub offers: Vec<Offer>,
+}
+
+impl Ready {
+    /// What another PodBooth says may be anything.
+    fn tidy(&mut self) {
+        let short = |s: &mut String| *s = s.chars().filter(|c| !c.is_control()).take(120).collect();
+        self.problem.iter_mut().chain([&mut self.device, &mut self.level]).for_each(short);
+        self.offers.truncate(500);
+        self.offers.retain(|o| o.began.is_finite() && o.ended.is_finite() && o.recording.len() <= 64 && o.file.len() <= 300);
+    }
+}
+
+/// A file of a recording that was made together.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Offer {
+    pub recording: String,
+    pub file: String,
+    pub size: u64,
+    /// On the clock of the hostmaster, or 0.
+    pub began: f64,
+    pub ended: f64,
+}
+
+/// A recording on its way to us.
+#[derive(Debug, Clone, Default)]
+pub struct Fetch {
+    /// A new one takes the place of the last, which then ends.
+    number: u64,
+    pub done: u64,
+    pub size: u64,
+    /// Once it ended: why, if it isn't complete.
+    pub result: Option<Result<(), String>>,
 }
 
 /// Where the script is, as a clock that runs by itself.
@@ -135,6 +191,8 @@ pub struct Booth {
     pub name: String,
     pub link: Link,
     pub paired: bool,
+    /// While connected.
+    pub ready: Option<Ready>,
 }
 
 /// Two people look at the same number.
@@ -183,6 +241,13 @@ struct Inner {
     found: Mutex<BTreeMap<String, Found>>,
     links: Mutex<BTreeMap<String, Link>>,
     desks: Mutex<BTreeMap<String, (Desk, Roll)>>,
+    ready: Mutex<BTreeMap<String, Ready>>,
+    /// As a co-host: how we are doing, and the time of the hostmaster.
+    own: Mutex<Ready>,
+    /// Where the files are that we offer, by recording and name.
+    shelf: Mutex<Shelf>,
+    fetch: Mutex<Fetch>,
+    clock: Mutex<clock::Clock>,
     ask: Mutex<Option<Ask>>,
     /// When pairing last failed. No more questions for a while then.
     quiet: Mutex<Option<Instant>>,
@@ -266,10 +331,14 @@ struct Running {
 impl Drop for Running {
     fn drop(&mut self) {
         if let Some(runtime) = self.runtime.take() {
-            runtime.shutdown_background();
+            // Waits until the port is free again: whoever starts anew would take us for another program.
+            runtime.shutdown_timeout(Duration::from_secs(1));
         }
     }
 }
+
+/// Files by recording and name.
+pub type Shelf = BTreeMap<(String, String), PathBuf>;
 
 /// PodCasterNet as the window uses it.
 pub struct Net {
@@ -355,6 +424,11 @@ impl Net {
             found: Mutex::default(),
             links: Mutex::default(),
             desks: Mutex::default(),
+            ready: Mutex::default(),
+            own: Mutex::default(),
+            shelf: Mutex::default(),
+            fetch: Mutex::default(),
+            clock: Mutex::default(),
             ask: Mutex::default(),
             quiet: Mutex::default(),
             part: Mutex::default(),
@@ -426,6 +500,7 @@ impl Net {
                     None => Link::Connecting,
                 },
                 paired: true,
+                ready: lock(&inner.ready).get(&p.id).filter(|_| links.get(&p.id) == Some(&Link::Connected)).cloned(),
             })
             .collect();
         all.extend(found.iter().filter(|(id, _)| peers.iter().all(|p| p.id != **id)).map(|(id, f)| Booth {
@@ -433,6 +508,7 @@ impl Net {
             name: f.name.clone(),
             link: if f.hostmaster { Link::Hostmaster } else { links.get(id).cloned().unwrap_or(Link::New) },
             paired: false,
+            ready: None,
         }));
         all.sort_by_key(|b| (!b.paired, b.name.to_lowercase(), b.id.clone()));
         all
@@ -440,12 +516,16 @@ impl Net {
 
     /// Begins to pair with a booth from the list.
     pub fn connect(&self, id: &str) {
-        let Some(running) = &self.running else { return };
-        let addresses = lock(&running.inner.found).get(id).map(|f| f.addresses.clone());
-        let known = || running.inner.config().peers.into_iter().find(|p| p.id == id)?.address.map(|a| vec![a]);
-        if let Some(addresses) = addresses.or_else(known) {
+        let addresses = self.addresses(id);
+        if !addresses.is_empty() {
             self.pair(addresses, Some(id.to_owned()));
         }
+    }
+
+    fn addresses(&self, id: &str) -> Vec<SocketAddr> {
+        let Some(inner) = self.inner() else { return Vec::new() };
+        let found = lock(&inner.found).get(id).map(|f| f.addresses.clone()).unwrap_or_default();
+        found.into_iter().chain(self.config().peers.into_iter().find(|p| p.id == id).and_then(|p| p.address)).collect()
     }
 
     /// Begins to pair with whoever answers there, such as `192.168.1.20:8001`.
@@ -505,9 +585,70 @@ impl Net {
         }
     }
 
+    /// As a co-host: what the hostmaster may fetch, and where it is.
+    pub fn offer(&self, shelf: Shelf) {
+        if let Some(inner) = self.inner() {
+            *lock(&inner.shelf) = shelf;
+        }
+    }
+
+    /// As the hostmaster: fetches a file, going on where it ended last time. One at a time; [`Net::fetched`] tells how far it is.
+    pub fn fetch(&self, booth: &str, offer: &Offer, to: PathBuf) {
+        let Some(running) = &self.running else { return };
+        let (Some(runtime), Ok(key)) = (&running.runtime, key::Key::load(&self.folder)) else { return };
+        let number = {
+            let mut fetch = lock(&running.inner.fetch);
+            *fetch = Fetch { number: fetch.number + 1, size: offer.size, ..Fetch::default() };
+            fetch.number
+        };
+        let addresses = self.addresses(booth);
+        runtime.spawn(talk::Talk::new(running.inner.clone(), &key).fetch(addresses, booth.to_owned(), offer.clone(), to, number));
+    }
+
+    pub fn fetched(&self) -> Option<Fetch> {
+        self.inner().map(|i| lock(&i.fetch).clone())
+    }
+
+    /// As a co-host: how we are doing. Sent when it changes.
+    pub fn ready(&self, ready: Ready) {
+        let Some(inner) = self.inner() else { return };
+        let mut own = lock(&inner.own);
+        if *own != ready {
+            *own = ready;
+            drop(own);
+            inner.bell.send_modify(|n| *n += 1);
+        }
+    }
+
+    /// Whether the hostmaster may start our recording. Without starting the network again.
+    pub fn allow(&mut self, allowed: bool) {
+        if let Err(e) = save(&self.folder, &self.config, |c| c.allowed = allowed) {
+            self.problem = Some(format!("{e:#}"));
+        }
+    }
+
+    /// A moment on the clock of the hostmaster, which is ours if that's us.
+    pub fn show_time(&self, at: Instant) -> Option<f64> {
+        let ours = clock::seconds(at);
+        match self.config().role {
+            Role::Hostmaster => Some(ours),
+            Role::Cohost => lock(&self.inner()?.clock).theirs(ours),
+        }
+    }
+
+    /// For a new recording of everyone.
+    pub fn name_recording() -> Option<String> {
+        talk::nonce().ok().map(|n| n.chars().take(16).collect())
+    }
+
     /// What we were given, as a co-host.
     pub fn part(&self) -> Option<Part> {
         lock(&self.inner()?.part).clone()
+    }
+
+    /// The key of the hostmaster who is connected at the moment.
+    pub fn host(&self) -> Option<String> {
+        lock(&self.inner()?.host).as_ref().map(|h| h.0.clone())
     }
 
     /// Which hostmaster is connected at the moment.

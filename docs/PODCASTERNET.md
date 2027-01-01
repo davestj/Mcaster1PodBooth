@@ -49,6 +49,12 @@ separate rooms everyone hears everyone but themselves (mix-minus).
 **Chat.** The hostmaster's PodBooth keeps the log and numbers it. A co-host says which number it saw last, and keeps what was written
 there until it comes back in the log. Private messages pass through the hostmaster's PodBooth, which doesn't show them.
 
+**Recording together.** `Desk.record` names the recording that runs, `Desk.stop` the last one that the hostmaster ended. Neither means
+go on, as the hostmaster may have failed. A co-host who allowed it records into an episode of the same name on their computer and
+notes when it began and ended on the hostmaster's clock (`Joint` in the take). The clock is asked for every two seconds, and the
+fastest answer of the last minute counts. What a co-host has is told in `Ready.offers`; the hostmaster fetches what its takes don't
+have yet, over a second connection, and `codecs::fit` writes it as a track as long as its own. Films stay with the co-host for now.
+
 ## AI co-host
 
 Measured on the M2 Max on 2026-12-31 with the installed model `cohost-morgan` (8B): the first word after 0.2 s, the first sentence after

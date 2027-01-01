@@ -232,7 +232,14 @@ impl View {
         let show = title(self.state.show().map(|s| &s.info.title));
         let episode = title(self.state.episode().map(|e| &e.info.title));
         self.state.studio.tell(&show, &episode, on_air);
-        self.state.booths.give(&self.state.prompter, &self.state.settings.prompter, &readings, (&show, &episode), on_air);
+        self.state.booths.give(
+            &self.state.prompter,
+            &self.state.settings.prompter,
+            &readings,
+            (&show, &episode),
+            on_air,
+            &self.state.together,
+        );
         self.keys(ctx);
 
         let still = self.state.settings.still || ctx.global_style().animation_time == 0.0;

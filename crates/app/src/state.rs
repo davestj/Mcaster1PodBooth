@@ -20,6 +20,7 @@ use crate::cover::Cover;
 use crate::prompter::{self, Prompter, Reading};
 use crate::screens::{self, Screen};
 use crate::studio::Studio;
+use crate::together::Together;
 use crate::wizard::Wizard;
 use crate::work::{self, Job, Sent, Shipment};
 
@@ -173,7 +174,7 @@ pub struct State {
     pub inputs: Vec<Device>,
     /// Only for this run.
     pub forced_input: Option<String>,
-    input: Option<Input>,
+    pub input: Option<Input>,
     monitor: Option<Monitor>,
     /// The input was opened with a short delay.
     quick: bool,
@@ -186,6 +187,7 @@ pub struct State {
     pub studio: Studio,
     pub booths: Booths,
     pub backstage: Backstage,
+    pub together: Together,
     pub cameras: Cameras,
     /// Height of what is below the booth in Record.
     pub desk: f32,
@@ -296,6 +298,7 @@ impl State {
             studio: Studio::new(&folder),
             booths: Booths::new(&folder),
             backstage: Backstage::default(),
+            together: Together::default(),
             cameras: Cameras::default(),
             desk: 240.0,
             take: None,
@@ -344,7 +347,7 @@ impl State {
         state
     }
 
-    fn library(&self) -> PathBuf {
+    pub fn library(&self) -> PathBuf {
         self.folder.join("Shows")
     }
 
@@ -353,7 +356,7 @@ impl State {
     }
 
     /// Shows what went wrong, if anything did.
-    fn attempt<T>(&mut self, result: Result<T>) -> Option<T> {
+    pub fn attempt<T>(&mut self, result: Result<T>) -> Option<T> {
         match result {
             Ok(value) => Some(value),
             Err(e) => {
@@ -675,12 +678,17 @@ impl State {
             return;
         }
         let Some(format) = self.format().cloned() else { return };
+        let joint = self.joint();
         self.player = None;
         self.shots.clear();
         self.flush();
         let (names, picked): (Vec<String>, Vec<Vec<usize>>) = tracks(self.mics()).into_iter().unzip();
         let Some(episode) = self.episode.and_then(|i| self.episodes.get_mut(i)) else { return };
         let begun = episode.begin_take(format.rate, &names).cloned();
+        if let (Some(joint), Some(take)) = (joint, episode.info.takes.last_mut().filter(|_| begun.is_ok())) {
+            take.joint = Some(joint);
+        }
+        let begun = begun.and_then(|take| episode.save().map(|()| take));
         let Some(take) = self.attempt(begun) else { return };
         let Some(paths) = self.episode().map(|e| e.paths(&take)) else { return };
         let parts = paths.into_iter().zip(picked).map(|(path, channels)| Part { path, channels }).collect();
@@ -742,7 +750,7 @@ impl State {
     }
 
     fn listen(&mut self, seconds: f32) {
-        let wanted = self.room == Room::Record || self.recording();
+        let wanted = self.room == Room::Record || self.recording() || self.stands_by();
         if !wanted {
             (self.input, self.recorder) = (None, Recorder::Off);
         } else if self.input.is_none() && !matches!(self.recorder, Recorder::Broken(_)) {
@@ -976,6 +984,7 @@ impl State {
         if self.attempt(result).is_none() {
             return;
         }
+        self.joint_done(number, files.first().and_then(podbooth_audio::Take::moments));
         self.show_take(Some(number));
         let lost = files.iter().map(|f| f.lost_frames).max().unwrap_or(0);
         if files.iter().all(|f| f.digital_silence) {
@@ -1373,6 +1382,7 @@ impl State {
             self.devices = None;
         }
         self.listen(seconds);
+        self.work_together();
         self.film();
         self.hear();
         self.sounds();
@@ -1382,7 +1392,11 @@ impl State {
                 self.imported(&folder, clips);
             }
         }
-        if self.record_for.is_some() && matches!(self.recorder, Recorder::Ready(_)) && self.obstacle().is_none() {
+        if self.record_for.is_some()
+            && matches!(self.recorder, Recorder::Ready(_))
+            && self.everyone_is_ready()
+            && self.obstacle().is_none()
+        {
             self.toggle_recording();
             self.record_for = None;
         }
@@ -1482,6 +1496,7 @@ impl State {
             || self.importing.is_some()
             || !self.shots.is_empty()
             || self.wizard.is_some()
+            || self.arrives()
             || self.prompter.running()
     }
 
