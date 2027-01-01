@@ -1,6 +1,6 @@
 # What's new in Mcaster1PodBooth
 
-## Not released yet
+## 0.2.1-alpha - 2026-12-31
 
 - With HTTPS, PodBooth now tries the login before it makes the MP3 and the video, as it already did with SFTP and SCP.
 
