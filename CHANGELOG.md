@@ -1,5 +1,14 @@
 # What's new in Mcaster1PodBooth
 
+## 0.2.8-alpha - 2027-01-01
+
+- Fixed: "Connect" often failed when the other computer is in more than one network, as with cable and Wi-Fi at once, a VPN or Docker.
+  PodBooth now tries all its addresses, also those that it learns only while connecting, and takes the one where the right PodBooth
+  answers.
+- If a firewall holds PodBooth back on the other computer, the message says so, and where to allow it on a Mac.
+- Tried for the first time between two computers, a Mac and a Linux computer: found by itself, connected, script and chat both ways,
+  and connected again after an interruption.
+
 ## 0.2.7-alpha - 2027-01-01
 
 - Rundown in Plan: the show in segments, each with a planned time and the person who is on.

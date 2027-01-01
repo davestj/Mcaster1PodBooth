@@ -9,14 +9,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use ring::digest::{SHA256, digest};
 use ring::rand::{SecureRandom, SystemRandom};
 use rustls::pki_types::ServerName;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 use tokio::time::timeout;
+use tokio_rustls::client::TlsStream;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 use crate::clock;
@@ -30,6 +32,11 @@ const LOOKING: Duration = Duration::from_secs(120);
 /// Says that it is still there, and how long without that means it isn't.
 const PULSE: Duration = Duration::from_secs(2);
 const SILENCE: Duration = Duration::from_secs(7);
+/// Between the first tries at the addresses of one booth.
+const STAGGER: Duration = Duration::from_millis(200);
+const NOBODY: &str = "It can't be reached. Is PodBooth open there, with PodCasterNet on?";
+const STRANGE: &str = "Something answers there, but not as a PodBooth. A firewall may hold PodBooth back on that computer: on a Mac, allow it in \
+                       System Settings, Network, Firewall, Options.";
 const AGAIN: Duration = Duration::from_secs(2);
 /// After pairing failed nobody can ask for so long.
 const QUIET: Duration = Duration::from_secs(10);
@@ -300,7 +307,7 @@ impl Talk {
         loop {
             for peer in self.inner.config().peers {
                 let found = lock(&self.inner.found).get(&peer.id).map(|f| f.addresses.clone()).unwrap_or_default();
-                let addresses: Vec<SocketAddr> = found.into_iter().chain(peer.address).collect();
+                let addresses: Vec<SocketAddr> = peer.address.into_iter().chain(found).collect();
                 if addresses.is_empty() || !lock(&busy).insert(peer.id.clone()) {
                     continue;
                 }
@@ -407,27 +414,67 @@ impl Talk {
         Ok(())
     }
 
+    /// A computer has an address in each of its networks, and behind some of them may be nobody, or somebody else. So we try all,
+    /// one shortly after the other, and take the first that proves to be the booth we look for. The network tells us the addresses
+    /// one by one, so some may come only while we try.
+    async fn reach(&self, addresses: Vec<SocketAddr>, who: Option<&str>) -> Result<(TlsStream<TcpStream>, String, SocketAddr)> {
+        let mut tries = JoinSet::new();
+        let mut seen = BTreeSet::new();
+        let mut next = tokio::time::interval(STAGGER);
+        let mut why = None;
+        loop {
+            tokio::select! {
+                _ = next.tick() => {
+                    let found = who.and_then(|w| lock(&self.inner.found).get(w).map(|f| f.addresses.clone())).unwrap_or_default();
+                    match addresses.iter().copied().chain(found).find(|a| !seen.contains(a)) {
+                        Some(address) => {
+                            seen.insert(address);
+                            let (talk, who) = (self.clone(), who.map(str::to_owned));
+                            tries.spawn(async move { talk.greet(address, who.as_deref()).await });
+                        }
+                        None if tries.is_empty() => return Err(why.unwrap_or_else(|| anyhow!(NOBODY))),
+                        None => {}
+                    }
+                }
+                Some(tried) = tries.join_next() => match tried {
+                    Ok(Ok(met)) => return Ok(met),
+                    // That somebody answered says more than that nobody did.
+                    Ok(Err((answered, e))) if answered || why.is_none() => why = Some(e),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Who is there? An error tells whether anyone answered.
+    async fn greet(
+        &self,
+        address: SocketAddr,
+        who: Option<&str>,
+    ) -> Result<(TlsStream<TcpStream>, String, SocketAddr), (bool, anyhow::Error)> {
+        let strange = || (true, anyhow!(STRANGE));
+        let stream = timeout(PATIENCE, TcpStream::connect(address)).await.ok().and_then(Result::ok);
+        let stream = stream.ok_or_else(|| (false, anyhow!(NOBODY)))?;
+        let _ = stream.set_nodelay(true);
+        let name = ServerName::try_from("podbooth").map_err(|e| (false, e.into()))?;
+        let tls = timeout(PATIENCE, self.connect.connect(name, stream)).await.ok().and_then(Result::ok).ok_or_else(strange)?;
+        let them = tls.get_ref().1.peer_certificates().and_then(|c| c.first()).map(id).ok_or_else(strange)?;
+        if them == self.inner.me {
+            return Err((true, anyhow!("That is this PodBooth itself.")));
+        }
+        if who.is_some_and(|w| w != them) {
+            return Err((true, anyhow!("Another PodBooth is at this address now.")));
+        }
+        Ok((tls, them, address))
+    }
+
     /// Connects, and pairs if both don't know each other yet.
     async fn meet(&self, addresses: Vec<SocketAddr>, who: Option<&str>, pair: bool, carry: bool) -> Result<(Other, SocketAddr)> {
         let inner = &self.inner;
-        let mut reached = None;
-        for address in addresses {
-            if let Ok(Ok(stream)) = timeout(PATIENCE, TcpStream::connect(address)).await {
-                reached = Some((stream, address));
-                break;
-            }
-        }
-        let (stream, address) = reached.context("It can't be reached. Is PodBooth open there, with PodCasterNet on?")?;
-        let _ = stream.set_nodelay(true);
-        let strange = "There is something else at this address, not a PodBooth.";
-        let tls = timeout(PATIENCE, self.connect.connect(ServerName::try_from("podbooth")?, stream)).await;
-        let tls = tls.context(strange)?.context(strange)?;
-        let them = tls.get_ref().1.peer_certificates().and_then(|c| c.first()).map(id).context(strange)?;
-        ensure!(them != inner.me, "That is this PodBooth itself.");
-        ensure!(who.is_none_or(|w| w == them), "Another PodBooth is at this address now.");
+        let (tls, them, address) = self.reach(addresses, who).await?;
         let mut line = Line::new(tls);
         line.say(&self.hello(&them, pair, carry)).await?;
-        let Word::Hello { protocol, name, role, known, .. } = line.hear(PATIENCE).await? else { bail!(strange) };
+        let Word::Hello { protocol, name, role, known, .. } = line.hear(PATIENCE).await? else { bail!(STRANGE) };
         let name = tidy(&name);
         ensure!(protocol == PROTOCOL, "{name} runs another version of PodBooth. Update both.");
         ensure!(role == Role::Cohost, "{name} is a hostmaster too, and a show has only one. Make it a co-host there.");
@@ -440,7 +487,7 @@ impl Talk {
             let theirs = match other.line.hear(PATIENCE).await? {
                 Word::Nonce { nonce } => nonce,
                 Word::No { why } => bail!("{}: {}", other.name, tidy_reason(&why)),
-                _ => bail!(strange),
+                _ => bail!(STRANGE),
             };
             other.line.say(&Word::Nonce { nonce: mine.clone() }).await?;
             let code = code(&inner.me, &other.id, [&mine, &theirs]);

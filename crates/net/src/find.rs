@@ -11,6 +11,8 @@ use crate::{Found, Inner, Role, lock, tidy};
 
 const KIND: &str = "_podcasternet._tcp.local.";
 const MOST: usize = 50;
+/// Of one computer.
+const ADDRESSES: usize = 12;
 
 pub struct Finder {
     daemon: ServiceDaemon,
@@ -43,13 +45,17 @@ impl Finder {
                         }
                         let mut addresses: Vec<Ipv4Addr> = it.get_addresses_v4().into_iter().collect();
                         addresses.sort_by_key(|a| (a.is_loopback(), a.is_link_local(), *a));
-                        let found = Found {
+                        let mut found = Found {
                             full: it.fullname.clone(),
                             name: tidy(text("name")),
                             hostmaster: text("role") == "hostmaster",
-                            addresses: addresses.into_iter().take(4).map(|a| SocketAddr::from((a, it.port))).collect(),
+                            addresses: addresses.into_iter().map(|a| SocketAddr::from((a, it.port))).collect(),
                         };
                         let mut all = lock(&inner.found);
+                        if let Some(before) = all.get(&id) {
+                            found.also(&before.addresses);
+                        }
+                        found.addresses.truncate(ADDRESSES);
                         if all.len() < MOST || all.contains_key(&id) {
                             all.insert(id, found);
                         }
@@ -64,9 +70,31 @@ impl Finder {
     }
 }
 
+impl Found {
+    /// A computer tells each of its addresses only in that network, and what comes last would push out the others. An old one that
+    /// is not in use any more does no harm, as all are tried.
+    fn also(&mut self, before: &[SocketAddr]) {
+        let new: Vec<_> = before.iter().filter(|a| !self.addresses.contains(a)).copied().collect();
+        self.addresses.extend(new);
+    }
+}
+
 impl Drop for Finder {
     fn drop(&mut self) {
         // Says goodbye to the others. It ends with the program if this doesn't reach it.
         let _ = self.daemon.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_add_up() {
+        let at = |n: u8| SocketAddr::from(([10, 0, 0, n], 8000));
+        let mut found = Found { full: String::new(), name: String::new(), hostmaster: false, addresses: vec![at(3)] };
+        found.also(&[at(1), at(3), at(2)]);
+        assert_eq!(found.addresses, [at(3), at(1), at(2)]);
     }
 }

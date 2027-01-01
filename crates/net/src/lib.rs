@@ -538,7 +538,7 @@ impl Net {
     fn addresses(&self, id: &str) -> Vec<SocketAddr> {
         let Some(inner) = self.inner() else { return Vec::new() };
         let found = lock(&inner.found).get(id).map(|f| f.addresses.clone()).unwrap_or_default();
-        found.into_iter().chain(self.config().peers.into_iter().find(|p| p.id == id).and_then(|p| p.address)).collect()
+        self.config().peers.into_iter().find(|p| p.id == id).and_then(|p| p.address).into_iter().chain(found).collect()
     }
 
     /// Begins to pair with whoever answers there, such as `192.168.1.20:8001`.
@@ -709,5 +709,52 @@ impl Net {
 
     pub fn news(&self) -> Vec<News> {
         self.inner().map(|i| std::mem::take(&mut *lock(&i.news))).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// As with a VPN, Docker, or cable and Wi-Fi at once.
+    #[test]
+    fn the_right_one_of_many_addresses_is_found() {
+        let at = std::env::temp_dir().join(format!("podbooth-addresses-{}", std::process::id()));
+        let open = |name: &str, role| {
+            let mut net = Net::new(&at.join(name), true);
+            net.set(|c| (c.on, c.name, c.role) = (true, name.to_owned(), role));
+            assert_eq!(net.problem, None);
+            net
+        };
+        let (host, alex, lee) = (open("host", Role::Hostmaster), open("alex", Role::Cohost), open("lee", Role::Cohost));
+        // Takes calls and never says a word.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let here = |port: u16| SocketAddr::from(([127, 0, 0, 1], port));
+        let me = alex.inner().unwrap().me.clone();
+        let addresses = vec![here(1), silent.local_addr().unwrap(), here(lee.port().unwrap())];
+        let begun = Instant::now();
+        lock(&host.inner().unwrap().found).clear();
+        host.pair(addresses, Some(me.clone()));
+        // The right one is told only later.
+        std::thread::sleep(std::time::Duration::from_millis(900));
+        let addresses = vec![here(alex.port().unwrap())];
+        let found = Found { full: String::new(), name: "alex".into(), hostmaster: false, addresses };
+        lock(&host.inner().unwrap().found).insert(me, found);
+        let code = loop {
+            assert!(
+                begun.elapsed().as_secs() < 4,
+                "{}",
+                host.news().iter().map(|n| n.text.as_str()).collect::<Vec<_>>().join(", ")
+            );
+            if let (Some(ours), Some(theirs)) = (host.pairing(), alex.pairing()) {
+                break (ours.code, theirs.code);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert_eq!(code.0, code.1);
+        assert!(lee.pairing().is_none());
+        drop((host, alex, lee));
+        std::fs::remove_dir_all(at).unwrap();
     }
 }
