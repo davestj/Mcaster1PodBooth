@@ -625,6 +625,8 @@ fn film_it() {
 #[ignore = "sends an episode to a real server"]
 fn publish_it() {
     let mut state = State::new(std::env::var_os("PUBLISH").unwrap().into());
+    // Once it worked, the keychain has it.
+    state.secret.0 = std::env::var("PASSWORD").unwrap_or_default();
     let begun = std::time::Instant::now();
     let mut said = "";
     state.publish(std::env::var("ACCEPT").ok());

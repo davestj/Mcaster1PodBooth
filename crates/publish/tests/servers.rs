@@ -175,8 +175,10 @@ fn https_server(at: &Path) -> u16 {
                 stream.read_exact(&mut body).unwrap();
                 let file = www.join(path.rsplit('/').next().unwrap());
                 let (code, length) = match method {
-                    // dave:secret
-                    "PUT" if !["Basic ZGF2ZTpzZWNyZXQ=", "Bearer tok"].contains(&field("authorization").unwrap_or("")) => {
+                    // dave:secret. Everyone may listen, but only we ask with a login.
+                    "PUT" | "HEAD"
+                        if field("authorization").is_some_and(|a| !["Basic ZGF2ZTpzZWNyZXQ=", "Bearer tok"].contains(&a)) =>
+                    {
                         (401, 0)
                     }
                     "PUT" if path.starts_with("/moved/") => (302, 0),
@@ -226,6 +228,10 @@ fn https_put() {
             other => format!("{other:?}"),
         })
     };
+    let hello = |target: &Server, secret: &str| greet(target, &Secret(secret.into()), &Trust::default()).is_ok();
+    // Before the first file is there, too.
+    assert!(hello(&target, "secret"));
+    assert!(!hello(&target, "wrong"));
     send(&target, "secret").unwrap();
     for f in &files {
         assert_eq!(fs::read(at.join("www it's").join(&f.name)).unwrap(), fs::read(&f.path).unwrap());

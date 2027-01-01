@@ -164,11 +164,11 @@ pub fn upload(server: &Server, secret: &Secret, trust: &Trust, files: &[Upload],
     }
 }
 
-/// Finds out whether the server lets us in, without sending anything. HTTPS can only tell once a file comes.
+/// Finds out whether the server lets us in, without sending anything.
 pub fn greet(server: &Server, secret: &Secret, trust: &Trust) -> Result<(), Failure> {
     server.check()?;
     match server.method {
-        Method::Https => Ok(()),
+        Method::Https => Ok(https::greet(server, secret, "feed.xml")?),
         Method::Sftp | Method::Scp => ssh::greet(server, secret, trust),
     }
 }

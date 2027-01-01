@@ -1,5 +1,9 @@
 # What's new in Mcaster1PodBooth
 
+## Not released yet
+
+- With HTTPS, PodBooth now tries the login before it makes the MP3 and the video, as it already did with SFTP and SCP.
+
 ## 0.2.0-alpha - 2026-12-29
 
 - Cameras, on the Mac: record with several at once, an iPhone included. Switch them on in Record, give each a name, and they start and

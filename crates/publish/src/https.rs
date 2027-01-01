@@ -50,17 +50,35 @@ impl Read for Counted<'_, '_> {
     }
 }
 
-pub fn upload(server: &Server, secret: &Secret, files: &[Upload], count: &mut Count) -> Result<()> {
-    // No redirects: the password must not travel to another server.
-    let agent = agent(server.authority.as_deref(), 0)?;
-    let login = match (server.user.as_str(), secret.0.as_str()) {
+fn login(server: &Server, secret: &Secret) -> Option<String> {
+    match (server.user.as_str(), secret.0.as_str()) {
         ("", "") => None,
         ("", token) => Some(format!("Bearer {token}")),
         (user, password) => {
             let both = base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}"));
             Some(format!("Basic {both}"))
         }
-    };
+    }
+}
+
+const REFUSED: &str = "the server refused the user name, password or token";
+
+/// Asks for a file with our login. Only a refusal counts: the file may not be there yet, and some servers don't tell.
+pub fn greet(server: &Server, secret: &Secret, name: &str) -> Result<()> {
+    let url = format!("{}/{name}", server.address.trim_end_matches('/'));
+    let mut request = agent(server.authority.as_deref(), 0)?.head(&url);
+    if let Some(login) = login(server, secret) {
+        request = request.header("Authorization", login);
+    }
+    let status = request.call().with_context(|| format!("asking {}", server.address))?.status().as_u16();
+    ensure!(status != 401, REFUSED);
+    Ok(())
+}
+
+pub fn upload(server: &Server, secret: &Secret, files: &[Upload], count: &mut Count) -> Result<()> {
+    // No redirects: the password must not travel to another server.
+    let agent = agent(server.authority.as_deref(), 0)?;
+    let login = login(server, secret);
     for file in files {
         let url = format!("{}/{}", server.address.trim_end_matches('/'), file.name);
         let bytes = crate::size(&file.path)?;
@@ -72,7 +90,7 @@ pub fn upload(server: &Server, secret: &Secret, files: &[Upload], count: &mut Co
         let response = request.send(SendBody::from_reader(&mut body)).with_context(|| format!("sending {}", file.name))?;
         match response.status().as_u16() {
             200 | 201 | 204 => {}
-            401 | 403 => bail!("the server refused the user name, password or token"),
+            401 | 403 => bail!(REFUSED),
             413 => bail!("{} is larger than the server allows. Its owner can raise the limit", file.name),
             405 | 501 => bail!("the server doesn't accept uploads by PUT at this address"),
             code @ 300..=399 => bail!("the server points to another address (code {code}). Enter that one instead"),
