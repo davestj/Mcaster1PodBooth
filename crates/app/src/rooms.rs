@@ -1293,7 +1293,7 @@ fn server(ui: &mut Ui, state: &mut State) {
                     job.cancel();
                 }
             } else if let Some(job) = &state.sending {
-                parts::progress(ui, job.part(), "Sending");
+                parts::progress(ui, job.part(), if job.lost() { "Connection lost. Trying again" } else { "Sending" });
                 if cancel(ui) {
                     job.cancel();
                 }

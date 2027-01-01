@@ -19,6 +19,7 @@ pub struct Job<T> {
     result: Receiver<T>,
     part: Arc<AtomicU32>,
     stop: Arc<AtomicBool>,
+    lost: Arc<AtomicBool>,
 }
 
 impl<T: Send + 'static> Job<T> {
@@ -33,11 +34,16 @@ impl<T: Send + 'static> Job<T> {
             };
             let _ = tx.send(work(&mut progress));
         });
-        Self { result, part, stop }
+        Self { result, part, stop, lost: Arc::default() }
     }
 
     pub fn part(&self) -> f32 {
         f32::from_bits(self.part.load(Relaxed))
+    }
+
+    /// The connection broke, and we try again.
+    pub fn lost(&self) -> bool {
+        self.lost.load(Relaxed)
     }
 
     pub fn cancel(&self) {
@@ -222,10 +228,18 @@ pub fn knock(server: Server, secret: Secret, trust: Trust) -> Job<Sent> {
 }
 
 pub fn publish(work: Shipment) -> Job<Sent> {
-    Job::start(move |progress| answer(ship(work, progress)))
+    let lost = Arc::new(AtomicBool::new(false));
+    let tell = lost.clone();
+    let job = Job::start(move |progress| {
+        answer(ship(work, &mut |part, lost| {
+            tell.store(lost, Relaxed);
+            progress(part)
+        }))
+    });
+    Job { lost, ..job }
 }
 
-fn ship(work: Shipment, progress: &mut dyn FnMut(f32) -> bool) -> Result<Sent, Failure> {
+fn ship(work: Shipment, progress: &mut dyn FnMut(f32, bool) -> bool) -> Result<Sent, Failure> {
     let Shipment { show, mut episode, seconds, video, server, secret, trust } = work;
     let sound = episode.export();
     let name = sound.file_name().and_then(|n| n.to_str()).context("the episode has no file name")?.to_owned();

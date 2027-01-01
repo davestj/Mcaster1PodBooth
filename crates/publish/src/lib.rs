@@ -10,7 +10,9 @@ pub use feed::feed;
 pub use https::{check_public, get};
 
 use std::fmt;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -140,10 +142,14 @@ pub struct Trust {
     pub accepted: Option<String>,
 }
 
-/// Part of everything, from 0 to 1. Returning false stops the upload.
-pub type Progress<'a> = &'a mut dyn FnMut(f32) -> bool;
+/// Part of everything, from 0 to 1, and whether the connection is lost at the moment. Returning false stops the upload.
+pub type Progress<'a> = &'a mut dyn FnMut(f32, bool) -> bool;
+
+/// Seconds before each new try, as long as no try gets further than the one before.
+const PAUSES: [u64; 7] = [1, 2, 5, 10, 20, 30, 60];
 
 /// Sends the files one after the other, and returns only when the server has confirmed the last.
+/// When the connection breaks, it connects again. SFTP goes on where it was; the others send that file anew.
 /// Blocks, so not for the UI thread.
 pub fn upload(server: &Server, secret: &Secret, trust: &Trust, files: &[Upload], progress: Progress) -> Result<(), Failure> {
     server.check()?;
@@ -154,14 +160,63 @@ pub fn upload(server: &Server, secret: &Secret, trust: &Trust, files: &[Upload],
             return Err(anyhow::anyhow!("\"{}\" is no safe file name", file.name).into());
         }
     }
-    let mut count = Count { total: 0, sent: 0, progress };
+    let mut sizes = Vec::new();
     for file in files {
-        count.total += size(&file.path)?;
+        sizes.push(size(&file.path)?);
     }
-    match server.method {
-        Method::Https => Ok(https::upload(server, secret, files, &mut count)?),
-        Method::Sftp | Method::Scp => ssh::upload(server, secret, trust, files, &mut count),
+    let mut count = Count { total: sizes.iter().sum(), sent: 0, most: 0, canceled: false, progress };
+    let (mut done, mut tries) = (0, 0);
+    loop {
+        let before = count.most;
+        let result = match server.method {
+            Method::Https => https::upload(server, secret, files, &mut done, &mut count).map_err(Failure::Other),
+            Method::Sftp | Method::Scp => ssh::upload(server, secret, trust, files, &mut done, &mut count),
+        };
+        let error = match result {
+            Ok(()) => return Ok(()),
+            Err(Failure::Other(e)) if count.most > 0 && !count.canceled && lost(&e) => e,
+            Err(e) => return Err(e),
+        };
+        tries = if count.most > before { 0 } else { tries + 1 };
+        let Some(pause) = PAUSES.get(tries) else { return Err(error.into()) };
+        count.wait(Duration::from_secs(*pause))?;
+        count.sent = sizes.iter().take(done).sum();
     }
+}
+
+/// Whether only the connection is to blame, and not what the server thinks of us or the file.
+fn lost(error: &anyhow::Error) -> bool {
+    use russh_sftp::client::error::Error as Sftp;
+    let sftp = |e: &Sftp| !matches!(e, Sftp::Status(_) | Sftp::Limited(_));
+    error.chain().any(|e| {
+        if let Some(e) = e.downcast_ref::<std::io::Error>() {
+            let inner = e.get_ref().and_then(|e| e.downcast_ref::<Sftp>());
+            let here = matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied);
+            return inner.map_or(!here, sftp);
+        }
+        if let Some(e) = e.downcast_ref::<ureq::Error>() {
+            return match e {
+                ureq::Error::Io(e) => !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied),
+                ureq::Error::Timeout(_) | ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => true,
+                _ => false,
+            };
+        }
+        if let Some(e) = e.downcast_ref::<russh::Error>() {
+            use russh::Error as E;
+            return matches!(
+                e,
+                E::IO(_)
+                    | E::Disconnect
+                    | E::HUP
+                    | E::SendError
+                    | E::RecvError
+                    | E::ConnectionTimeout
+                    | E::KeepaliveTimeout
+                    | E::InactivityTimeout
+            );
+        }
+        e.downcast_ref::<Sftp>().is_some_and(sftp)
+    })
 }
 
 /// Finds out whether the server lets us in, without sending anything.
@@ -180,13 +235,37 @@ fn size(path: &Path) -> Result<u64> {
 struct Count<'a> {
     total: u64,
     sent: u64,
+    /// The furthest of all tries.
+    most: u64,
+    canceled: bool,
     progress: Progress<'a>,
 }
 
 impl Count<'_> {
     fn add(&mut self, bytes: usize) -> Result<()> {
-        self.sent += bytes as u64;
-        ensure!((self.progress)(self.sent as f32 / self.total.max(1) as f32), "canceled");
+        self.skip(bytes as u64);
+        self.tell(false)
+    }
+
+    /// What the server already has.
+    fn skip(&mut self, bytes: u64) {
+        self.sent += bytes;
+        self.most = self.most.max(self.sent);
+    }
+
+    fn tell(&mut self, lost: bool) -> Result<()> {
+        // A file that grew meanwhile, or is sent anew, must not count as more than everything.
+        self.canceled |= !(self.progress)((self.sent as f32 / self.total.max(1) as f32).min(1.0), lost);
+        ensure!(!self.canceled, "canceled");
+        Ok(())
+    }
+
+    fn wait(&mut self, pause: Duration) -> Result<()> {
+        let end = Instant::now() + pause;
+        while Instant::now() < end {
+            self.tell(true)?;
+            std::thread::sleep(Duration::from_millis(100));
+        }
         Ok(())
     }
 }

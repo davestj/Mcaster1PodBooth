@@ -6,10 +6,10 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use podbooth_publish::{Failure, Method, Secret, Server, Trust, Upload, check_public, greet, upload};
@@ -59,6 +59,134 @@ fn sshd(at: &Path, host_key: &str, port: u16) -> Sshd {
     panic!("the test server did not start");
 }
 
+/// Passes everything on to `to`, and cuts the first connection after so many bytes. Counts the bytes of each.
+struct Cable {
+    port: u16,
+    sent: Arc<Mutex<Vec<usize>>>,
+}
+
+impl Cable {
+    fn new(to: u16, first: usize) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (port, sent) = (listener.local_addr().unwrap().port(), Arc::new(Mutex::new(Vec::new())));
+        let counts = sent.clone();
+        std::thread::spawn(move || {
+            for (i, near) in listener.incoming().enumerate() {
+                let (mut near, mut far) = (near.unwrap(), TcpStream::connect(("127.0.0.1", to)).unwrap());
+                let (mut back, mut answers) = (near.try_clone().unwrap(), far.try_clone().unwrap());
+                std::thread::spawn(move || std::io::copy(&mut answers, &mut back));
+                counts.lock().unwrap().push(0);
+                let counts = counts.clone();
+                std::thread::spawn(move || {
+                    let mut buffer = [0; 16 * 1024];
+                    while let Ok(n @ 1..) = near.read(&mut buffer) {
+                        let mut counts = counts.lock().unwrap();
+                        counts[i] += n;
+                        if (i == 0 && counts[i] > first) || far.write_all(&buffer[..n]).is_err() {
+                            break;
+                        }
+                    }
+                    let _ = near.shutdown(Shutdown::Both);
+                    let _ = far.shutdown(Shutdown::Both);
+                });
+            }
+        });
+        Self { port, sent }
+    }
+
+    fn sent(&self) -> Vec<usize> {
+        self.sent.lock().unwrap().clone()
+    }
+}
+
+fn big(at: &Path, name: &str, seed: u32) -> Vec<Upload> {
+    let film: Vec<u8> = (0..8_000_000u32).map(|i| (i.wrapping_mul(2_654_435_761).wrapping_add(seed) >> 13) as u8).collect();
+    fs::write(at.join(name), film).unwrap();
+    vec![Upload { path: at.join(name), name: "film.mp4".into(), mime: "video/mp4" }]
+}
+
+#[test]
+fn a_broken_connection_is_continued() {
+    let at = folder("cut");
+    for key in ["host", "user"] {
+        run("ssh-keygen", &["-q", "-t", "ed25519", "-N", "", "-f", key], &at);
+    }
+    let port = free_port();
+    let _server = sshd(&at, "host", port);
+    let www = at.join("www it's");
+    let mut trust = Trust { known_hosts: at.join("known_hosts"), accepted: None };
+    let mut target = Server {
+        method: Method::Sftp,
+        address: "127.0.0.1".into(),
+        user: std::env::var("USER").unwrap(),
+        folder: www.to_str().unwrap().into(),
+        key: Some(at.join("user")),
+        public_url: "https://example.com/show".into(),
+        ..Server::default()
+    };
+    let none = Secret::default();
+    let mut through = |target: &mut Server, cable: &Cable| {
+        target.port = cable.port;
+        trust.accepted = None;
+        if let Err(Failure::UnknownHost { fingerprint }) = greet(target, &none, &trust) {
+            trust.accepted = Some(fingerprint);
+        }
+        trust.clone()
+    };
+    let hidden = || fs::read_dir(&www).unwrap().filter(|f| f.as_ref().unwrap().file_name() != "film.mp4").count();
+
+    // By itself. The greeting was the first connection, so each cable is cut in a later one.
+    for (method, most) in [(Method::Sftp, 4_500_000), (Method::Scp, 9_000_000)] {
+        target.method = method;
+        let film = big(&at, "a.mp4", 1);
+        let cable = Cable::new(port, usize::MAX);
+        let trust = through(&mut target, &cable);
+        let cable = Cable::new(port, 5_000_000);
+        // The same key at another port is a server not seen before.
+        let print = trust.accepted.clone();
+        target.port = cable.port;
+        let (mut lost, mut last) = (false, 0.0);
+        upload(&target, &none, &Trust { accepted: print, ..trust }, &film, &mut |p, l| {
+            (lost, last) = (lost | l, p);
+            true
+        })
+        .unwrap();
+        assert_eq!(fs::read(www.join("film.mp4")).unwrap(), fs::read(&film[0].path).unwrap());
+        println!("{method:?}: bytes in each connection {:?}", cable.sent());
+        assert!(lost && last == 1.0 && cable.sent().len() == 2 && cable.sent()[1] < most);
+        assert_eq!(hidden(), 0);
+        fs::remove_file(www.join("film.mp4")).unwrap();
+    }
+
+    // Given up while the connection is away, and published again later: the rest is enough.
+    target.method = Method::Sftp;
+    let film = big(&at, "a.mp4", 2);
+    let stop = |target: &mut Server, film: &[Upload], print: &Option<String>| {
+        let cable = Cable::new(port, 5_000_000);
+        target.port = cable.port;
+        let trust = Trust { known_hosts: at.join("known_hosts"), accepted: print.clone() };
+        assert!(upload(target, &none, &trust, film, &mut |_, lost| !lost).is_err());
+    };
+    let print = through(&mut target, &Cable::new(port, usize::MAX)).accepted;
+    stop(&mut target, &film, &print);
+    assert_eq!((hidden(), www.join("film.mp4").exists()), (1, false));
+    let cable = Cable::new(port, usize::MAX);
+    target.port = cable.port;
+    let trust = Trust { known_hosts: at.join("known_hosts"), accepted: print.clone() };
+    upload(&target, &none, &trust, &film, &mut |_, _| true).unwrap();
+    println!("later: bytes {:?}", cable.sent());
+    assert!(cable.sent()[0] < 4_500_000);
+    assert_eq!(fs::read(www.join("film.mp4")).unwrap(), fs::read(&film[0].path).unwrap());
+
+    // Another file under that name never continues the old one, whose beginning goes away.
+    stop(&mut target, &film, &print);
+    let other = big(&at, "b.mp4", 3);
+    upload(&target, &none, &trust, &other, &mut |_, _| true).unwrap();
+    assert_eq!(fs::read(www.join("film.mp4")).unwrap(), fs::read(&other[0].path).unwrap());
+    assert_eq!(hidden(), 0);
+    fs::remove_dir_all(&at).unwrap();
+}
+
 fn files(at: &Path) -> Vec<Upload> {
     let episode: Vec<u8> = (0..700_001u32).map(|i| (i * 31 % 251) as u8).collect();
     fs::write(at.join("e.mp3"), episode).unwrap();
@@ -90,7 +218,7 @@ fn sftp_and_scp() {
     };
     let files = files(&at);
     let mut trust = Trust { known_hosts: at.join("known_hosts"), accepted: None };
-    let send = |target: &Server, trust: &Trust| upload(target, &Secret::default(), trust, &files, &mut |_| true);
+    let send = |target: &Server, trust: &Trust| upload(target, &Secret::default(), trust, &files, &mut |_, _| true);
 
     // An unknown server gets nothing until its key was accepted.
     assert!(matches!(greet(&target, &Secret::default(), &trust), Err(Failure::UnknownHost { .. })));
@@ -109,7 +237,7 @@ fn sftp_and_scp() {
     for method in [Method::Sftp, Method::Scp, Method::Scp] {
         target.method = method;
         let mut most = 0.0;
-        upload(&target, &Secret::default(), &trust, &files, &mut |p| {
+        upload(&target, &Secret::default(), &trust, &files, &mut |p, _| {
             most = p;
             true
         })
@@ -125,7 +253,7 @@ fn sftp_and_scp() {
 
     // Canceling leaves nothing half done under the real name.
     target.method = Method::Sftp;
-    assert!(upload(&target, &Secret::default(), &trust, &files, &mut |p| p < 0.5).is_err());
+    assert!(upload(&target, &Secret::default(), &trust, &files, &mut |p, _| p < 0.5).is_err());
     assert_eq!(fs::read_dir(&www).unwrap().count(), 0);
 
     for method in [Method::Sftp, Method::Scp] {
@@ -172,7 +300,9 @@ fn https_server(at: &Path) -> u16 {
                     head.iter().find_map(|l| l.split_once(": ").filter(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v))
                 };
                 let mut body = vec![0; field("content-length").map_or(0, |l| l.parse().unwrap())];
-                stream.read_exact(&mut body).unwrap();
+                if stream.read_exact(&mut body).is_err() {
+                    break;
+                }
                 let file = www.join(path.rsplit('/').next().unwrap());
                 let (code, length) = match method {
                     // dave:secret. Everyone may listen, but only we ask with a login.
@@ -222,7 +352,7 @@ fn https_put() {
     };
     let files = files(&at);
     let send = |target: &Server, secret: &str| {
-        let result = upload(target, &Secret(secret.into()), &Trust::default(), &files, &mut |_| true);
+        let result = upload(target, &Secret(secret.into()), &Trust::default(), &files, &mut |_, _| true);
         result.map_err(|e| match e {
             Failure::Other(e) => format!("{e:#}"),
             other => format!("{other:?}"),
@@ -240,6 +370,14 @@ fn https_put() {
     check_public(&target.public("001-pilot.mp3"), 700_001, ca).unwrap();
     assert!(check_public(&target.public("001-pilot.mp3"), 5, ca).is_err());
     assert!(check_public(&target.public("nothing.mp3"), 5, ca).is_err());
+
+    // A broken connection: PUT begins that file anew.
+    let film = big(&at, "a.mp4", 1);
+    let cable = Cable::new(port, 5_000_000);
+    let address = format!("https://localhost:{}/show", cable.port);
+    upload(&Server { address, ..target.clone() }, &Secret("secret".into()), &Trust::default(), &film, &mut |_, _| true).unwrap();
+    println!("HTTPS: bytes in each connection {:?}", cable.sent());
+    assert_eq!(fs::read(at.join("www it's/film.mp4")).unwrap(), fs::read(&film[0].path).unwrap());
 
     send(&Server { user: String::new(), ..target.clone() }, "tok").unwrap();
     assert!(send(&target, "wrong").unwrap_err().contains("refused"));

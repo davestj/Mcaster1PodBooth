@@ -47,6 +47,9 @@ Standalone podcast studio in Rust. Read `docs/REQUIREMENTS.md`, `docs/DESIGN.md`
 Release early and often (Dave, 2026-12-31): finished work with passing automated checks goes out as a new version right away. Nobody
 has to try it first. Testers give feedback afterwards. What is untested stands in the release notes as known, not as a question to Dave.
 
+Versions count up by one in the last place: 0.2.2, 0.2.3, up to 0.2.99, then 0.3.1 up to 0.3.99, and so on. There is no 0.3.0
+(Dave, 2026-12-31).
+
 1. Raise the version in `Cargo.toml`, add it to `CHANGELOG.md`, commit and push.
 2. `cargo xtask mac`, `cargo xtask linux`, `cargo xtask windows`: signed installers of that commit in `dist/`. Windows asks a person for
    the PIN of the YubiKey. Never store the PIN. The keys for Linux stay on `mc1desktop`.

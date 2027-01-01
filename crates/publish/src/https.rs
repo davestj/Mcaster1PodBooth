@@ -75,11 +75,11 @@ pub fn greet(server: &Server, secret: &Secret, name: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn upload(server: &Server, secret: &Secret, files: &[Upload], count: &mut Count) -> Result<()> {
+pub fn upload(server: &Server, secret: &Secret, files: &[Upload], done: &mut usize, count: &mut Count) -> Result<()> {
     // No redirects: the password must not travel to another server.
     let agent = agent(server.authority.as_deref(), 0)?;
     let login = login(server, secret);
-    for file in files {
+    for file in files.iter().skip(*done) {
         let url = format!("{}/{}", server.address.trim_end_matches('/'), file.name);
         let bytes = crate::size(&file.path)?;
         let mut body = Counted { file: File::open(&file.path)?, count };
@@ -89,11 +89,15 @@ pub fn upload(server: &Server, secret: &Secret, files: &[Upload], count: &mut Co
         }
         let response = request.send(SendBody::from_reader(&mut body)).with_context(|| format!("sending {}", file.name))?;
         match response.status().as_u16() {
-            200 | 201 | 204 => {}
+            200 | 201 | 204 => *done += 1,
             401 | 403 => bail!(REFUSED),
             413 => bail!("{} is larger than the server allows. Its owner can raise the limit", file.name),
             405 | 501 => bail!("the server doesn't accept uploads by PUT at this address"),
             code @ 300..=399 => bail!("the server points to another address (code {code}). Enter that one instead"),
+            code @ 502..=504 => {
+                let busy = format!("the server can't take {} at the moment (code {code})", file.name);
+                return Err(std::io::Error::other(busy).into());
+            }
             code => bail!("the server didn't take {} (code {code})", file.name),
         }
     }

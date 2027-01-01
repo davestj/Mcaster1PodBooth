@@ -1,6 +1,7 @@
 # PodCasterNet: networked podcasting
 
-Plan of 2026-12-31, for Dave to decide. Nothing of it is built yet.
+Plan of 2026-12-31, approved by Dave the same day: the order, all features of TV studios below, the label for the AI, and a web server
+built into PodBooth. What is built stands in `CHANGELOG.md`.
 
 Several PodBooths do one show together. One is the hostmaster and runs the show. The others are agents, each run by a person or by an
 AI co-host. Guests join from a web page, without installing anything. The goal is the experience of a TV studio.
@@ -22,7 +23,7 @@ agent. Two hostmasters in one show are refused.
 
 - A booth in PodCasterNet mode announces itself as `_podcasternet._tcp` (`mdns-sd`, which PodBooth already uses to find TVs).
 - "Scan" lists what it hears: name of the booth, who sits there, version, free or taken. It does not probe other devices.
-- Port: a setting, 9640 by default. It is not mentioned in the documents of our other products.
+- Port: chosen by PodBooth itself, see below, or set by hand. The announcement carries it, so nobody has to know it.
 - Networks for guests in hotels and offices often block this. Then the address is typed in, or a code scanned.
 - First contact: the hostmaster sees a six-digit code on the other booth and enters it. After that both know each other by their keys.
   Everything is encrypted with TLS. Nobody joins just by being in the same Wi-Fi.
@@ -81,10 +82,49 @@ Two ways to bring a picture in:
 
 So an RTMP guest also keeps the web page open for talking. Nobody can hold a conversation with seconds of delay.
 
-This needs a server on the internet: a Rust program for the page, letting people in, and passing voices and pictures on where a direct
-way is blocked. **Where it runs, its address, ports and certificate are Dave's decision**, and nothing of the network changes before.
+The page comes out of PodBooth itself, see the next part. There is no service of ours in between.
 
-## What TV studios have, and the request did not name
+## The web server inside PodBooth
+
+PodBooth is its own web server, as our other products are. It serves everything that a browser sees, and the other booths:
+
+| Part | Who | From where |
+|---|---|---|
+| Admin: show, people, booths, chat, settings, the wizard for nginx | The hostmaster, with a password | At first only this computer |
+| Guest: invitation, green room, show | Who has an invitation | Local network, or the internet once it is set up |
+| Teleprompter pages | Who has the code, as today | Local network |
+| PodCasterNet | Paired booths | Local network, or the internet |
+
+- **Port:** the first free one from 8000 to 9999, tried by opening it. It is remembered, because nginx points to it. If another program
+  has it at the next start, PodBooth says so and offers a new one, and never changes it silently.
+- **HTTP and HTTPS.** Plain HTTP only answers on `localhost`. Everything else is HTTPS with a certificate that PodBooth makes itself.
+  Browsers warn about such a certificate once. They give camera and microphone only to `localhost` and HTTPS, so guests need one or the
+  other.
+- **Name:** the user's choice, such as `studio.example.com`, for links and the certificate.
+- Off until turned on. Login: password first, a limit on attempts, sessions that end, protection against forged requests. Pages for
+  guests can never reach the admin.
+
+### Going public: wizard for nginx and Let's Encrypt
+
+In the admin area, on `localhost` first:
+
+1. Name of the site. PodBooth looks up where it points.
+2. Where nginx runs: on this computer, or on another one in the network. That decides the address nginx passes on to.
+3. PodBooth writes the nginx site for it: pass on to its port, WebSocket, large uploads, the real address of the visitor.
+   It also shows the commands for `certbot`, which gets the certificate from Let's Encrypt and renews it.
+4. The user copies or downloads them. PodBooth does not change a server, a router or DNS by itself.
+5. Test: PodBooth asks its own public address with a code that only it knows, and says what is missing: DNS, port 80 or 443, nginx,
+   certificate, or WebSocket.
+6. Only then does it accept guests from outside. It trusts the visitor's address only from that nginx.
+
+**Calls do not go through nginx.** It passes on pages and chat, but WebRTC sends voices and pictures over UDP. Guests from outside need
+one UDP port that the router passes on to PodBooth. Where a company blocks UDP, a relay is needed. The wizard says which case it is.
+RTMP needs a port of its own too.
+
+## What TV studios have
+
+All of it is part of the plan (Dave, 2026-12-31).
+
 
 | Feature | What it does | Step |
 |---|---|---|
@@ -116,16 +156,19 @@ way is blocked. **Where it runs, its address, ports and certificate are Dave's d
 | Remote cameras (PTZ), control by Stream Deck or MIDI | | later |
 | As-run log, consent forms, roles and rights | For teams | 5, 6 |
 
-## Steps, each a release
+## Steps
 
-| Step | Version | Contents | New and hard |
-|---|---|---|---|
-| 1 | 0.3.0 | **The network**: scan, pairing, hostmaster and agents, assigning, scripts to each booth, chat, rundown, cues, tally, start and stop together, files come back by themselves | Clocks in step; a booth that drops out and comes back |
-| 2 | 0.4.0 | **Hearing each other**: voices, mix-minus, talkback, cough button | Echo; `opus-pure` has to prove itself |
-| 3 | 0.5.0 | **AI co-host** | Speech to text fast enough; a natural voice in Rust; taking turns |
-| 4 | 0.6.0 | **The picture**: video between booths, multiview, live switcher, graphics | Much work for the graphics chip; Windows needs its own cameras and encoder |
-| 5 | 0.7.0 | **Guests**: server, web page, green room, WebRTC, RTMP in | Server, rights, abuse |
-| 6 | 0.8.0 | **On air**: live output, delay, replay, telestrator, scoreboard, callers, captions | Hours without a fault |
+Each step goes out in several small releases, whenever a part of it works. Versions just count on: 0.2.2, 0.2.3, up to 0.2.99, then
+0.3.1 (Dave, 2026-12-31). So no step is tied to a number.
+
+| Step | Contents | New and hard |
+|---|---|---|
+| 1 | **The network**: web server with admin and the wizard for nginx, scan, pairing, hostmaster and agents, assigning, scripts to each booth, chat, rundown, cues, tally, start and stop together, files come back by themselves | Security of the server; clocks in step; a booth that drops out and comes back |
+| 2 | **Hearing each other**: voices, mix-minus, talkback, cough button | Echo; `opus-pure` has to prove itself |
+| 3 | **AI co-host** | Speech to text fast enough; a natural voice in Rust; taking turns |
+| 4 | **The picture**: video between booths, multiview, live switcher, graphics | Much work for the graphics chip; Windows needs its own cameras and encoder |
+| 5 | **Guests**: web page, green room, WebRTC, RTMP in | Calls through routers, rights, abuse |
+| 6 | **On air**: live output, delay, replay, telestrator, scoreboard, callers, captions | Hours without a fault |
 
 The order follows from what builds on what: 2 needs the connection of 1. The AI needs the sound of 2. Guests need the pictures of 4.
 Step 1 alone already does what the request begins with: four booths, one Wi-Fi, each with its own script.
@@ -136,6 +179,7 @@ Step 1 alone already does what the request begins with: four booths, one Wi-Fi, 
 |---|---|---|
 | Finding booths | `mdns-sd` | In use |
 | Encryption | `rustls` with `ring`; `rcgen` for the keys | In use; new |
+| Web server | `axum` on `tokio`, pages in Rust | New here, in use in `Mcaster1DNMS` |
 | Voices | `opus-pure`, `ropus` or `opus-rs` | Pure Rust, to be compared |
 | Echo | `sonora` or `aec3` | Pure Rust, to be compared |
 | Calls | `str0m` with its `rust-crypto` feature | Pure Rust, to be tried |
@@ -152,8 +196,14 @@ video only later.
 Several PodBooths run on one computer, each with its own folder, on 127.0.0.1: pairing, wrong code, two hostmasters, a lost
 connection, an old version, scripts to the right person. Trying it with real people, rooms and networks follows after the release.
 
-## Decisions for Dave
+## Decided by Dave, 2026-12-31
 
-1. Where the guest server runs, and its address. Only needed for step 5.
-2. Is the AI's label in the show and the notes all right as described?
-3. Free, or is PodCasterNet with guests a paid part? It costs bandwidth.
+1. The order of the steps.
+2. Listeners are told that the AI host is an AI: in the show, in the notes and in the picture.
+3. The server is inside PodBooth, and the user chooses its name. nginx with Let's Encrypt in front of it for the internet.
+4. All features of TV studios listed here.
+
+If PodBooth goes to Apple's App Store: apps there run in a sandbox and get their updates from Apple. That version needs the rights for
+network, camera and microphone, and no update check of its own. To be looked at before listing it.
+
+Open: is PodCasterNet free, or partly paid?

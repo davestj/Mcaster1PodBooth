@@ -28,7 +28,11 @@ impl Server {
     /// Only while the teleprompter is on, at a port that is free, below a name that can't be guessed.
     pub fn start(board: Shared) -> Result<Self> {
         let here = own_address().context("this computer is in no network")?;
-        let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).context("opening the page for other devices")?;
+        Self::open(board, Ipv4Addr::UNSPECIFIED, here)
+    }
+
+    fn open(board: Shared, on: Ipv4Addr, here: IpAddr) -> Result<Self> {
+        let listener = TcpListener::bind((on, 0)).context("opening the page for other devices")?;
         listener.set_nonblocking(true)?;
         let name = name()?;
         let address = format!("http://{here}:{}/{name}", listener.local_addr()?.port());
@@ -249,7 +253,8 @@ mod tests {
             let line = |words: &str, other| Line { words: words.into(), other };
             b.load(vec![line("Hello <b>you</b> & me", false), line("Second", true), line("Third", false)], 1.0);
         }
-        let server = Server::start(board.clone()).unwrap();
+        // Only on this computer: a firewall would hold back a program it doesn't know yet, and ask.
+        let server = Server::open(board.clone(), Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST.into()).unwrap();
         let address = server.address.clone();
         let (host, name) = address.strip_prefix("http://").unwrap().split_once('/').unwrap();
         let ask = |path: &str| {
@@ -273,7 +278,6 @@ mod tests {
         assert!((1.5..1.9).contains(&left), "{left}");
         drop(server);
         read_until(&mut stream, &mut text, "</html>");
-        // A firewall may leave us without an answer, which is as good.
         sleep(TICK * 3);
         assert!(TcpStream::connect_timeout(&host.parse().unwrap(), Duration::from_millis(500)).is_err());
     }

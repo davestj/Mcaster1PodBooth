@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use std::io::{ErrorKind, Read as _, SeekFrom};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use ring::digest;
 use russh::client::{self, Handle};
 use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate, known_hosts, load_secret_key};
 use russh_sftp::client::SftpSession;
+use russh_sftp::protocol::OpenFlags;
 use tokio::fs::File;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
 
 use crate::{Count, Failure, Method, Secret, Server, Trust, Upload};
 
@@ -58,16 +61,24 @@ impl client::Handler for Client {
     }
 }
 
-pub fn upload(server: &Server, secret: &Secret, trust: &Trust, files: &[Upload], count: &mut Count) -> Result<(), Failure> {
+pub fn upload(
+    server: &Server,
+    secret: &Secret,
+    trust: &Trust,
+    files: &[Upload],
+    done: &mut usize,
+    count: &mut Count,
+) -> Result<(), Failure> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(async {
         let session = connect(server, secret, trust).await?;
-        for file in files {
+        for file in files.iter().skip(*done) {
             match server.method {
                 Method::Scp => scp(&session, server, file, count).await,
                 _ => sftp(&session, server, file, count).await,
             }
             .with_context(|| format!("sending {}", file.name))?;
+            *done += 1;
         }
         let _ = session.disconnect(russh::Disconnect::ByApplication, "", "en").await;
         Ok(())
@@ -118,7 +129,10 @@ async fn connect(server: &Server, secret: &Secret, trust: &Trust) -> Result<Hand
         _ => {}
     }
     let mut session = match result {
-        Err(_) => return Err(anyhow!("{} didn't answer", server.address).into()),
+        Err(_) => {
+            let silent = format!("{} didn't answer", server.address);
+            return Err(std::io::Error::new(ErrorKind::TimedOut, silent).into());
+        }
         Ok(r) => r.with_context(|| format!("connecting to {}", server.address))?,
     };
     if let Some(Host::New(key, _)) = &host {
@@ -150,8 +164,9 @@ fn place(server: &Server, name: &str) -> String {
     }
 }
 
-async fn send(file: &Path, out: &mut (impl AsyncWrite + Unpin), count: &mut Count<'_>) -> Result<()> {
+async fn send(file: &Path, from: u64, out: &mut (impl AsyncWrite + Unpin), count: &mut Count<'_>) -> Result<()> {
     let mut file = File::open(file).await?;
+    file.seek(SeekFrom::Start(from)).await?;
     let mut buffer = vec![0; 32 * 1024];
     loop {
         let n = file.read(&mut buffer).await?;
@@ -163,16 +178,61 @@ async fn send(file: &Path, out: &mut (impl AsyncWrite + Unpin), count: &mut Coun
     }
 }
 
-/// Goes under another name first, so listeners never get half a file.
+/// Short for what is in the file, so that only the beginning of the same file is ever continued.
+fn mark(path: &Path) -> Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hash = digest::Context::new(&digest::SHA256);
+    let mut buffer = vec![0; 1 << 20];
+    loop {
+        match file.read(&mut buffer)? {
+            0 => break,
+            n => hash.update(&buffer[..n]),
+        }
+    }
+    Ok(hash.finish().as_ref().iter().take(8).map(|b| format!("{b:02x}")).collect())
+}
+
+/// Beginnings of this file that nobody will continue.
+async fn tidy(sftp: &SftpSession, server: &Server, name: &str, keep: &str) -> Result<()> {
+    for entry in sftp.read_dir(place(server, ".")).await? {
+        let found = entry.file_name();
+        let middle = found.strip_prefix(&format!(".{name}.")).and_then(|f| f.strip_suffix("part"));
+        let ours = middle.is_some_and(|m| {
+            let mark = m.strip_suffix('.').unwrap_or_default();
+            m.is_empty() || (mark.len() == 16 && mark.chars().all(|c| c.is_ascii_hexdigit()))
+        });
+        if ours && found != keep {
+            sftp.remove_file(place(server, &found)).await?;
+        }
+    }
+    Ok(())
+}
+
+/// The end of what arrived before a connection broke is sent again, in case the server didn't store it.
+const AGAIN: u64 = 1 << 20;
+
+/// Goes under another name first, so listeners never get half a file. If the connection breaks, that beginning stays
+/// and is continued.
 async fn sftp(session: &Handle<Client>, server: &Server, file: &Upload, count: &mut Count<'_>) -> Result<()> {
     let channel = session.channel_open_session().await?;
     channel.request_subsystem(true, "sftp").await.context("the server offers no SFTP")?;
     let sftp = SftpSession::new(channel.into_stream()).await.context("the server offers no SFTP")?;
-    let (path, new) = (place(server, &file.name), place(server, &format!(".{}.part", file.name)));
-    let mut out =
-        sftp.create(&new).await.with_context(|| format!("can't write in the folder \"{}\" of the server", server.folder))?;
+    let part = format!(".{}.{}.part", file.name, mark(&file.path)?);
+    let (path, new) = (place(server, &file.name), place(server, &part));
+    // Some servers don't show what is in a folder. Then old beginnings stay.
+    let _ = tidy(&sftp, server, &file.name, &part).await;
+    let there = sftp.metadata(&new).await.ok().and_then(|m| m.size).unwrap_or(0);
+    let from = if there > crate::size(&file.path)? { 0 } else { there.saturating_sub(AGAIN) };
+    let mut flags = OpenFlags::CREATE | OpenFlags::WRITE;
+    if from == 0 {
+        flags |= OpenFlags::TRUNCATE;
+    }
+    let out = sftp.open_with_flags(&new, flags).await;
+    let mut out = out.with_context(|| format!("can't write in the folder \"{}\" of the server", server.folder))?;
     let work = async {
-        send(&file.path, &mut out, count).await?;
+        out.seek(SeekFrom::Start(from)).await?;
+        count.skip(from);
+        send(&file.path, from, &mut out, count).await?;
         out.shutdown().await?;
         let (there, here) = (sftp.metadata(&new).await?.size, crate::size(&file.path)?);
         ensure!(there == Some(here), "the server has {there:?} bytes instead of {here}");
@@ -186,7 +246,7 @@ async fn sftp(session: &Handle<Client>, server: &Server, file: &Upload, count: &
         Ok(())
     };
     let result = work.await;
-    if result.is_err() {
+    if result.as_ref().is_err_and(|e| count.canceled || !crate::lost(e)) {
         let _ = sftp.remove_file(&new).await;
     }
     let _ = sftp.close().await;
@@ -201,7 +261,7 @@ async fn scp(session: &Handle<Client>, server: &Server, file: &Upload, count: &m
     answer(&mut stream).await?;
     stream.write_all(format!("C0644 {} {}\n", crate::size(&file.path)?, file.name).as_bytes()).await?;
     answer(&mut stream).await?;
-    send(&file.path, &mut stream, count).await?;
+    send(&file.path, 0, &mut stream, count).await?;
     stream.write_all(&[0]).await?;
     // Comes only after the server has written everything.
     answer(&mut stream).await?;

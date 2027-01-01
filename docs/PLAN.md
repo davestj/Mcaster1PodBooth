@@ -12,7 +12,7 @@ A phase is released when the local tests pass. Extensive testing, and trying it 
 | 5 | Online | Rust server: feed, scheduling, statistics, podcast website | A scheduled episode appears while the Mac is off |
 | 6 | Together | Remote guests, live streaming | A guest on a phone joins by link, and both sides are recorded in full quality |
 
-Phase 6 is planned in detail as **PodCasterNet** in `PODCASTERNET.md`, with six steps from 0.3.0 to 0.8.0.
+Phase 6 is planned in detail as **PodCasterNet** in `PODCASTERNET.md`, in six steps.
 
 ## Crates
 

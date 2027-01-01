@@ -1,5 +1,10 @@
 # What's new in Mcaster1PodBooth
 
+## 0.2.2-alpha - 2026-12-31
+
+- Publishing survives a broken connection. PodBooth connects again by itself and says so meanwhile. With SFTP it goes on where it was,
+  even when you publish again later; with SCP and HTTPS it sends only the file again that was on its way.
+
 ## 0.2.1-alpha - 2026-12-31
 
 - With HTTPS, PodBooth now tries the login before it makes the MP3 and the video, as it already did with SFTP and SCP.
