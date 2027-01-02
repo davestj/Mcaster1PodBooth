@@ -54,6 +54,17 @@ pub enum Word {
     },
     /// You have no part in the show at the moment.
     Free,
+    /// Voices can go now, with these keys: theirs, as the hostmaster uses them, and yours.
+    Voice {
+        session: u32,
+        ours: String,
+        yours: String,
+    },
+    /// Where we hear them.
+    VoiceAt {
+        port: u16,
+    },
+    VoiceEnd,
     Alive,
     /// What time is it there? With ours, to recognize the answer.
     Ask {

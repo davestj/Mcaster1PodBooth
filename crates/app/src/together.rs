@@ -314,6 +314,7 @@ impl State {
                         size: file.len(),
                         began: joint.began,
                         ended: joint.ended,
+                        hushed: track.voice.hushed.clone(),
                     });
                     shelf.insert((recording, name), path);
                 }
@@ -410,8 +411,13 @@ impl State {
         let same = |n: &String| take.tracks.iter().any(|t| t.name == *n);
         let names = std::iter::once(coming.name.clone()).chain((2..).map(|n| format!("{} {n}", coming.name)));
         let name = names.into_iter().find(|n| !same(n)).unwrap_or_default();
+        // What they noted, on our clock, and when we muted them.
+        let joint = take.joint.clone().unwrap_or_default();
+        let later = coming.offer.began - joint.began;
+        let mut hushed: Vec<_> = coming.offer.hushed.iter().map(|(a, b)| (a + later, b + later)).collect();
+        hushed.extend(joint.muted.get(&coming.booth).into_iter().flatten());
         let from = Some((coming.booth, coming.offer.file));
-        take.tracks.push(Track { name, file, voice: Voice::default(), from });
+        take.tracks.push(Track { name, file, voice: Voice { hushed, ..Voice::default() }, from });
         let (number, left) = (take.number, missing(take).len());
         let saved = episode.save();
         if self.attempt(saved).is_some() {

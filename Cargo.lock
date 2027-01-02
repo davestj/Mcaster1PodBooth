@@ -3378,6 +3378,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
+name = "opus-pure"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2da4787754eb8715b77c17af519b5de1e1c37d8fdb009c5aac8ae4c14da8fa79"
+
+[[package]]
 name = "orbclient"
 version = "0.3.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3650,7 +3656,7 @@ dependencies = [
 
 [[package]]
 name = "podbooth-app"
-version = "0.2.8-alpha"
+version = "0.2.9-alpha"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -3671,6 +3677,7 @@ dependencies = [
  "podbooth-net",
  "podbooth-publish",
  "podbooth-scene",
+ "podbooth-voice",
  "podbooth-web",
  "qrcode",
  "rfd",
@@ -3681,7 +3688,7 @@ dependencies = [
 
 [[package]]
 name = "podbooth-audio"
-version = "0.2.8-alpha"
+version = "0.2.9-alpha"
 dependencies = [
  "anyhow",
  "cpal",
@@ -3692,7 +3699,7 @@ dependencies = [
 
 [[package]]
 name = "podbooth-camera"
-version = "0.2.8-alpha"
+version = "0.2.9-alpha"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
@@ -3707,7 +3714,7 @@ dependencies = [
 
 [[package]]
 name = "podbooth-codecs"
-version = "0.2.8-alpha"
+version = "0.2.9-alpha"
 dependencies = [
  "anyhow",
  "ebur128",
@@ -3719,7 +3726,7 @@ dependencies = [
 
 [[package]]
 name = "podbooth-core"
-version = "0.2.8-alpha"
+version = "0.2.9-alpha"
 dependencies = [
  "anyhow",
  "jiff",
@@ -3729,7 +3736,7 @@ dependencies = [
 
 [[package]]
 name = "podbooth-dsp"
-version = "0.2.8-alpha"
+version = "0.2.9-alpha"
 dependencies = [
  "podbooth-core",
  "realfft",
@@ -3737,7 +3744,7 @@ dependencies = [
 
 [[package]]
 name = "podbooth-net"
-version = "0.2.8-alpha"
+version = "0.2.9-alpha"
 dependencies = [
  "anyhow",
  "gethostname",
@@ -3755,7 +3762,7 @@ dependencies = [
 
 [[package]]
 name = "podbooth-publish"
-version = "0.2.8-alpha"
+version = "0.2.9-alpha"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3773,7 +3780,7 @@ dependencies = [
 
 [[package]]
 name = "podbooth-scene"
-version = "0.2.8-alpha"
+version = "0.2.9-alpha"
 dependencies = [
  "eframe",
  "image",
@@ -3781,8 +3788,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "podbooth-voice"
+version = "0.2.9-alpha"
+dependencies = [
+ "anyhow",
+ "opus-pure",
+ "podbooth-audio",
+ "podbooth-net",
+]
+
+[[package]]
 name = "podbooth-web"
-version = "0.2.8-alpha"
+version = "0.2.9-alpha"
 dependencies = [
  "anyhow",
  "axum",
@@ -6369,7 +6386,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.2.8-alpha"
+version = "0.2.9-alpha"
 dependencies = [
  "serde_json",
 ]

@@ -72,27 +72,39 @@ struct Follower {
     /// Grows to 1, so that a new beginning doesn't click.
     ease: f32,
     gaps: u32,
+    spare: f64,
+    /// What a gap adds to it, as the next one would come for the same reason.
+    learns: f64,
+    /// What was written when it last began, so that it never repeats itself when nothing new comes.
+    begun: u64,
 }
 
 impl Follower {
-    fn new(from: u32, to: u32) -> Self {
+    fn new(from: u32, to: u32, spare: f64) -> Self {
         let rate = f64::from(from);
-        Self { ratio: rate / f64::from(to), rate, at: None, behind: 0.0, ease: 0.0, gaps: 0 }
+        Self { ratio: rate / f64::from(to), rate, at: None, behind: 0.0, ease: 0.0, gaps: 0, spare, learns: 0.0, begun: 0 }
     }
 
     fn fill(&mut self, tap: &Tap, out: &mut [Frame]) {
         out.fill([0.0; 2]);
-        let (written, block) = (tap.written.load(Acquire) as f64, f64::from(tap.block.load(Relaxed)));
+        let count = tap.written.load(Acquire);
+        let (written, block) = (count as f64, f64::from(tap.block.load(Relaxed)));
         let need = out.len() as f64 * self.ratio * 1.01 + 3.0;
-        let wanted = need + block / 2.0 + SPARE * self.rate;
+        let wanted = need + block / 2.0 + self.spare * self.rate;
         let behind = self.at.map(|at| written - at);
         let fits = |b: f64| b >= need && b < wanted * 2.0 + block + 0.02 * self.rate;
         if !behind.is_some_and(fits) {
-            self.gaps += u32::from(self.at.is_some());
+            if self.at.is_some() {
+                self.gaps += 1;
+                self.spare = (self.spare + self.learns).min(MOST.max(self.spare));
+            }
             // Begin with some room: whether this moment is just before or after a callback of the
             // microphone isn't known, and the average below finds the right distance.
             let start = wanted + block / 2.0;
-            self.at = (block > 0.0 && written > start + 1.0).then_some(written - start);
+            self.at = (block > 0.0 && written > start + 1.0 && count != self.begun).then_some(written - start);
+            if self.at.is_some() {
+                self.begun = count;
+            }
             (self.behind, self.ease) = (start, 0.0);
         }
         let Some(mut at) = self.at else { return };
@@ -148,7 +160,7 @@ impl Monitor {
             delay: AtomicU64::new(0),
             gaps: AtomicU32::new(0),
         });
-        let mut follower = Follower::new(from, rate);
+        let mut follower = Follower::new(from, rate, SPARE);
         let mut both = [[0.0f32; 2]; 1024];
         let mut loud = 0.0f32;
         let (s, lost) = (shared.clone(), shared.clone());
@@ -220,6 +232,121 @@ impl Monitor {
     }
 }
 
+/// For voices that a thread of ours carries, which now and then is a little late.
+const CARRIED: f64 = 0.005;
+const LEARNS: f64 = 0.003;
+const MOST: f64 = 0.03;
+
+/// The microphones as one voice, for a thread that asks at a steady pace.
+pub struct Mouth {
+    tap: Arc<Tap>,
+    follower: Follower,
+    both: Vec<Frame>,
+}
+
+impl Mouth {
+    /// From the rate of the device to that of the listener.
+    pub(crate) fn new(tap: Arc<Tap>, from: u32, to: u32) -> Self {
+        Self { tap, follower: Follower { learns: LEARNS, ..Follower::new(from, to, CARRIED) }, both: Vec::new() }
+    }
+
+    /// Silence while nothing comes from the device.
+    pub fn read(&mut self, out: &mut [f32]) {
+        self.both.resize(out.len(), [0.0; 2]);
+        self.follower.fill(&self.tap, &mut self.both);
+        out.iter_mut().zip(&self.both).for_each(|(s, both)| *s = both[0]);
+    }
+}
+
+/// The voices of others on the headphones, until it is dropped.
+pub struct Ear {
+    _stream: cpal::Stream,
+    tap: Arc<Tap>,
+    gain: Arc<AtomicU32>,
+    lost: Arc<AtomicBool>,
+    gaps: Arc<AtomicU32>,
+    speakers: bool,
+}
+
+/// Where to put what is heard there.
+#[derive(Clone)]
+pub struct Whisper(Arc<Tap>);
+
+impl Whisper {
+    pub fn say(&self, sound: &[f32]) {
+        self.0.write(sound.iter().map(|s| [*s; 2]), 0);
+    }
+}
+
+impl Ear {
+    /// `rate` is that of the sound that comes. `gain` is in dB.
+    pub fn open(rate: u32, gain: f32, output: Option<&str>) -> Result<Self> {
+        crate::check_responding()?;
+        let device = crate::find(output, false)?;
+        let config = device.default_output_config()?;
+        ensure!(config.sample_format() == SampleFormat::F32, "the sound output has no format we can use");
+        let (to, channels) = (config.sample_rate(), usize::from(config.channels()));
+        let speakers = device.description().is_ok_and(|d| {
+            let name = d.name().to_lowercase();
+            d.device_type() == cpal::DeviceType::Speaker || name.contains("speaker")
+        });
+        let tap = Arc::new(Tap::new());
+        let (gain_now, lost, gaps) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicBool::new(false)), Arc::new(AtomicU32::new(0)));
+        let (from, gain_there, lost_there, gaps_there) = (tap.clone(), gain_now.clone(), lost.clone(), gaps.clone());
+        let mut follower = Follower { learns: LEARNS, ..Follower::new(rate, to, CARRIED) };
+        let mut both = [[0.0f32; 2]; 1024];
+        let stream = device.build_output_stream(
+            StreamConfig { channels: channels as u16, sample_rate: to, buffer_size: BufferSize::Default },
+            move |out: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                out.fill(0.0);
+                let gain = f32::from_bits(gain_there.load(Relaxed));
+                for part in out.chunks_mut(both.len() * channels) {
+                    let sound = &mut both[..part.len() / channels];
+                    follower.fill(&from, sound);
+                    for (frame, value) in part.chunks_exact_mut(channels).zip(sound.iter()) {
+                        crate::put(value.map(|s| (s * gain).clamp(-1.0, 1.0)), frame);
+                    }
+                }
+                gaps_there.store(follower.gaps, Relaxed);
+            },
+            move |e: cpal::Error| {
+                if matches!(e.kind(), cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated) {
+                    lost_there.store(true, Relaxed);
+                }
+            },
+            None,
+        )?;
+        let ear = Self { _stream: stream, tap, gain: gain_now, lost, gaps, speakers };
+        ear.set_gain(gain);
+        ear._stream.play()?;
+        Ok(ear)
+    }
+
+    pub fn whisper(&self) -> Whisper {
+        Whisper(self.tap.clone())
+    }
+
+    /// In dB.
+    pub fn set_gain(&self, gain: f32) {
+        self.gain.store(10f32.powf(gain / 20.0).to_bits(), Relaxed);
+    }
+
+    /// The headphones are gone.
+    pub fn lost(&self) -> bool {
+        self.lost.load(Relaxed)
+    }
+
+    /// Loudspeakers, as far as the system tells: then the microphone hears the others too.
+    pub fn speakers(&self) -> bool {
+        self.speakers
+    }
+
+    /// How often sound was missing.
+    pub fn gaps(&self) -> u32 {
+        self.gaps.load(Relaxed)
+    }
+}
+
 /// About 3 ms, if the device can do it.
 pub(crate) fn quick(can: &SupportedBufferSize, rate: u32) -> BufferSize {
     let wanted = (rate / 400).next_power_of_two();
@@ -233,6 +360,33 @@ pub(crate) fn quick(can: &SupportedBufferSize, rate: u32) -> BufferSize {
 mod tests {
     use super::*;
 
+    /// A device that stops must not be heard again and again with its last sound.
+    #[test]
+    fn nothing_is_repeated_when_nothing_comes() {
+        let tap = Arc::new(Tap::new());
+        let (mut mouth, mut out) = (Mouth::new(tap.clone(), 44_100, 48_000), [0.0; 480]);
+        mouth.read(&mut out);
+        assert_eq!(out, [0.0; 480]);
+        let talk = |tap: &Tap| tap.write((0..441).map(|_| [0.5; 2]), 0);
+        let mut heard = false;
+        for _ in 0..20 {
+            talk(&tap);
+            mouth.read(&mut out);
+            heard |= out[479] > 0.49;
+        }
+        assert!(heard);
+        (0..10).for_each(|_| mouth.read(&mut out));
+        for _ in 0..50 {
+            mouth.read(&mut out);
+            assert_eq!(out, [0.0; 480]);
+        }
+        for _ in 0..20 {
+            talk(&tap);
+            mouth.read(&mut out);
+        }
+        assert!(out[479] > 0.49);
+    }
+
     /// Two devices whose clocks differ, with callbacks of different size: after the beginning
     /// nothing is missing, the delay stays short, and a tone stays a clean tone.
     #[test]
@@ -243,7 +397,7 @@ mod tests {
             (44_100, 48_000, 512, 128, 0.9998),
             (96_000, 44_100, 256, 128, 1.0001),
         ] {
-            let (tap, mut follower) = (Tap::new(), Follower::new(from, to));
+            let (tap, mut follower) = (Tap::new(), Follower::new(from, to, SPARE));
             let tone = |i: u64| [(i as f64 * 300.0 / f64::from(from) * std::f64::consts::TAU).sin() as f32 * 0.5, 0.0];
             let (mut written, mut heard, mut most) = (0u64, 0u64, 0.0f64);
             let mut all = Vec::new();

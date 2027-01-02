@@ -1,0 +1,16 @@
+[package]
+name = "podbooth-voice"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+opus-pure = "0.2.7"
+podbooth-audio = { path = "../audio" }
+podbooth-net = { path = "../net" }
+
+[lints]
+workspace = true

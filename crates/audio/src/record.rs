@@ -19,7 +19,7 @@ use podbooth_codecs::TakeWriter;
 
 use crate::Meter;
 use crate::clock_nanos;
-use crate::monitor::{Monitor, Tap, quick};
+use crate::monitor::{Monitor, Mouth, Tap, quick};
 
 /// A device that sends nothing for this long is taken to be gone.
 const STALLED: Duration = Duration::from_secs(2);
@@ -116,6 +116,8 @@ struct Shared {
     recorded: AtomicU64,
     recording: AtomicBool,
     tap: Arc<Tap>,
+    /// For the others in the show.
+    mouth: Arc<Tap>,
 }
 
 pub struct Input {
@@ -136,6 +138,16 @@ impl Input {
         Monitor::start(self.shared.tap.clone(), &format.id, format.rate, gain, output)
     }
 
+    /// Which inputs are in the voice, one bit for each.
+    pub fn speak(&self, picked: u64) {
+        self.shared.mouth.picked[0].store(picked, Relaxed);
+    }
+
+    /// What [`Input::speak`] picked, at another rate.
+    pub fn mouth(&self, format: &InputFormat, rate: u32) -> Mouth {
+        Mouth::new(self.shared.mouth.clone(), format.rate, rate)
+    }
+
     /// Returns at once; [`Event::Ready`] or [`Event::Failed`] follows.
     pub fn open(settings: InputSettings) -> Self {
         let (commands, orders) = channel();
@@ -152,6 +164,7 @@ impl Input {
             recorded: AtomicU64::new(0),
             recording: AtomicBool::new(false),
             tap: Arc::new(Tap::new()),
+            mouth: Arc::new(Tap::new()),
         });
         let s = shared.clone();
         std::thread::spawn(move || {
@@ -470,14 +483,16 @@ fn open<T: SizedSample + Send + 'static>(
             frames += (input.len() / channels) as u64;
             data.callback_frames.store((input.len() / channels) as u32, Relaxed);
 
-            let picked = [0, 1].map(|side: usize| data.tap.picked[side].load(Relaxed));
-            let one = |f: &[T]| {
-                picked.map(|picked| {
-                    let heard = f.iter().take(64).enumerate().filter(|(c, _)| picked >> c & 1 == 1);
-                    heard.map(|(_, s)| to_i24(*s) as f32 / 8_388_608.0).sum()
-                })
-            };
-            data.tap.write(input.chunks_exact(channels).map(one), age.max(0) as u64);
+            for tap in [&data.tap, &data.mouth] {
+                let picked = [0, 1].map(|side: usize| tap.picked[side].load(Relaxed));
+                let one = |f: &[T]| {
+                    picked.map(|picked| {
+                        let heard = f.iter().take(64).enumerate().filter(|(c, _)| picked >> c & 1 == 1);
+                        heard.map(|(_, s)| to_i24(*s) as f32 / 8_388_608.0).sum()
+                    })
+                };
+                tap.write(input.chunks_exact(channels).map(one), age.max(0) as u64);
+            }
 
             // Sound that didn't fit earlier is made up with silence, so that what follows stays
             // in time. Only whole frames, so channels never swap.

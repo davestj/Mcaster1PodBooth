@@ -5,15 +5,17 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, Color32, Frame, Id, Key, Modal, Rect, RichText, Stroke, Ui, ViewportCommand, ViewportId, vec2};
 use podbooth_scene::Booth;
+use podbooth_voice::Talk;
 
 use crate::Options;
 use crate::backstage;
 use crate::icons::{self, Icon, Icons};
+use crate::live::Held;
 use crate::parts::{self, within};
 use crate::prompter;
 use crate::rooms;
 use crate::state::{Room, State};
-use crate::theme::{self, DIM, EDGE, GAP, GLASS, GREEN, RED, RED_TEXT, Size, TEXT};
+use crate::theme::{self, DIM, EDGE, GAP, GLASS, GOLD, GREEN, RED, RED_TEXT, Size, TEXT};
 use crate::updates::{self, Release};
 use crate::wizard::Wizard;
 use crate::work::{self, Job};
@@ -62,7 +64,7 @@ pub fn run(options: Options) -> Result<(), String> {
             podbooth_scene::install(gpu, SAMPLES.into());
             let mut state = State::new(folder);
             state.room = options.room.unwrap_or_default();
-            state.forced_input = options.input;
+            (state.forced_input, state.forced_output) = (options.input, options.output);
             state.record_for = options.record;
             (state.booths.open, state.backstage.open) = (options.booths, options.backstage);
             if options.rehearse {
@@ -245,6 +247,8 @@ impl View {
             |person, desk| {
                 self.state.together.orders(desk);
                 desk.running = self.state.running(person);
+                let booth = self.state.settings.prompter.people.iter().find(|p| p.id == person).and_then(|p| p.booth());
+                desk.muted = booth.is_some_and(|b| self.state.live.muted.contains(b));
             },
         );
         self.keys(ctx);
@@ -268,6 +272,8 @@ impl View {
     }
 
     fn keys(&mut self, ctx: &egui::Context) {
+        // Let go of, also when something else takes the keys.
+        self.state.live.keys = Held::default();
         if ctx.egui_wants_keyboard_input()
             || self.state.question.is_some()
             || self.settings_open
@@ -279,6 +285,8 @@ impl View {
             return;
         }
         let pressed = |key| ctx.input(|i| i.key_pressed(key) && i.modifiers.is_none());
+        let held = |key| ctx.input(|i| i.focused && i.key_down(key) && i.modifiers.is_none());
+        self.state.live.keys = Held { cough: held(Key::C), talk: held(Key::T).then_some(Talk::Everyone) };
         for (key, room) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4].into_iter().zip(Room::ALL) {
             if pressed(key) {
                 self.state.room = room;
@@ -342,6 +350,7 @@ impl View {
     }
 
     pub fn ui(&mut self, ui: &mut Ui) {
+        self.state.live.draw();
         let window = ui.max_rect();
         let size = Size::of(window.width());
         let edge = if size == Size::Compact { 8.0 } else { 12.0 };
@@ -420,6 +429,10 @@ impl View {
                             self.state.backstage.open = !self.state.backstage.open;
                         }
                     }
+                    if let Some((word, open)) = self.state.live.word() {
+                        let word = RichText::new(word).font(theme::heavy(theme::SMALL)).color(if open { RED_TEXT } else { GOLD });
+                        ui.label(word).on_hover_text("The others in the show hear your microphone");
+                    }
                     let show = self.state.show().map(|s| s.info.title.as_str());
                     let episode = self.state.episode().map(|e| e.info.title.as_str());
                     let text = match (show, episode) {
@@ -495,7 +508,7 @@ impl View {
         self.state.studio.show(ui);
         self.state.booths.show(ui, &mut self.state.settings.prompter);
         let state = &mut self.state;
-        state.backstage.show(ui, &state.booths, &mut state.prompter, &state.settings.prompter);
+        state.backstage.show(ui, &mut state.booths, &mut state.live, &mut state.prompter, &mut state.settings);
         if let Some(cue) = self.state.booths.cue() {
             backstage::banner(ui, cue);
         }

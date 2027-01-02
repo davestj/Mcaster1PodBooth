@@ -65,6 +65,32 @@ pub fn main_button(ui: &mut Ui, text: &str, on: bool) -> Response {
     .inner
 }
 
+/// Is true for as long as it is held down. `on` also when a key does the same.
+pub fn hold(ui: &mut Ui, text: &str, name: &str, on: bool, about: &str) -> bool {
+    let words = RichText::new(text).color(if on { NAVY } else { TEXT });
+    let button = ui.scope(|ui| {
+        if on {
+            let w = &mut ui.visuals_mut().widgets;
+            for look in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+                look.weak_bg_fill = GOLD;
+            }
+        }
+        ui.button(words)
+    });
+    let button = button.inner;
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+    let down = button.is_pointer_button_down_on();
+    button.on_hover_text(about);
+    down
+}
+
+/// Where the same word stands in several rows.
+pub fn named_checkbox(ui: &mut Ui, on: &mut bool, text: &str, name: &str) -> Response {
+    let response = ui.checkbox(on, text);
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, *on, name));
+    response
+}
+
 pub fn heading(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).font(theme::heavy(theme::TITLE)).color(TEXT));
 }

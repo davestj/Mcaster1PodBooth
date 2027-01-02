@@ -9,6 +9,7 @@ mod cover;
 mod finder;
 mod icons;
 mod label;
+mod live;
 mod parts;
 mod prompter;
 mod rooms;
@@ -36,6 +37,7 @@ Mcaster1PodBooth
 
   --room plan|record|edit|publish
   --input <name>           use this sound input, only for this run
+  --output <name>          the others in the show are heard there, only for this run
   --record <seconds>       record at once, then stop
   --size <width>x<height>
   --screenshot <file.png>  save a picture of the window and quit
@@ -55,6 +57,7 @@ Shows are in the folder that MC1PODBOOTH_DIR names, or in Mcaster1PodBooth in yo
 pub struct Options {
     pub room: Option<state::Room>,
     pub input: Option<String>,
+    pub output: Option<String>,
     pub record: Option<f64>,
     pub size: Option<[f32; 2]>,
     pub screenshot: Option<PathBuf>,
@@ -96,6 +99,7 @@ fn options() -> Result<Option<Options>, String> {
         match arg.as_str() {
             "--room" => options.room = Some(state::Room::from_option(&value).ok_or_else(wrong)?),
             "--input" => options.input = Some(value),
+            "--output" => options.output = Some(value),
             "--record" => options.record = Some(value.parse().map_err(|_| wrong())?),
             "--size" => {
                 let (w, h) = value.split_once('x').ok_or_else(wrong)?;

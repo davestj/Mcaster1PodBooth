@@ -177,6 +177,9 @@ pub struct Joint {
     pub ended: f64,
     /// For the hostmaster: who else was there, by the key of their PodBooth.
     pub others: BTreeMap<String, String>,
+    /// For the hostmaster: when they were muted, in seconds of our take.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub muted: BTreeMap<String, Vec<Span>>,
 }
 
 /// One recording: a file for each microphone, all of the same moment.
@@ -336,6 +339,9 @@ pub struct Voice {
     pub noise: f32,
     /// Where it is heard: -1 is left, 0 the middle, 1 right.
     pub side: f32,
+    /// Silent there, in seconds of the take: coughs, and words behind the scenes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hushed: Vec<Span>,
 }
 
 /// With a name, it is a chapter for listeners.
@@ -552,6 +558,8 @@ impl Episode {
         // The first word stands for how files are made: another one makes every older file outdated.
         let all =
             format!("{:?}", ("stereo", sound, &info.title, info.number, &info.notes, &show.title, &show.author, &show.cover));
+        // Files from before there were such moments are still good.
+        let all = all.replace(", hushed: []", "");
         hash(&all)
     }
 

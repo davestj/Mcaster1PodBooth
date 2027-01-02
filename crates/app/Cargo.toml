@@ -27,6 +27,7 @@ podbooth-core = { path = "../core" }
 podbooth-net = { path = "../net" }
 podbooth-publish = { path = "../publish" }
 podbooth-scene = { path = "../scene" }
+podbooth-voice = { path = "../voice" }
 podbooth-web = { path = "../web" }
 qrcode = { version = "0.15", default-features = false, features = ["std"] }
 rfd.workspace = true

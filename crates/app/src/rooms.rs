@@ -666,6 +666,9 @@ fn microphones(ui: &mut Ui, state: &mut State, size: Size) {
             let more = if late { "  ·  headphones with a cable are faster" } else { "" };
             dim(ui, format!("Delay {:.0} ms{more}", delay * 1000.0));
         }
+        if recording {
+            crate::live::cough(ui, &mut state.live);
+        }
     });
     let levels = state.levels.clone();
     let columns = if size == Size::Regular && levels.len() > 1 { 2 } else { 1 };
@@ -1079,6 +1082,20 @@ fn voices(ui: &mut Ui, state: &mut State, take: &Take) {
                     ui.checkbox(&mut voice.low_cut, "Less rumble").on_hover_text("Removes footsteps, wind and bumps below 80 Hz");
                     ui.checkbox(&mut voice.mute, "Mute");
                 });
+                if !voice.hushed.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        let count = voice.hushed.len();
+                        let moments = if count == 1 { "1 moment is".to_owned() } else { format!("{count} moments are") };
+                        dim(ui, format!("{moments} left out: coughs, or words behind the scenes."));
+                        let about = "The recording still has them. Undo brings it back as it is now.";
+                        let button = ui.button("Put back in").on_hover_text(about);
+                        let name = format!("Put back in, {}", track.name);
+                        button.widget_info(|| eframe::egui::WidgetInfo::labeled(eframe::egui::Role::Button, true, &name));
+                        if button.clicked() {
+                            voice.hushed.clear();
+                        }
+                    });
+                }
             });
             if voice != track.voice {
                 let what = format!("voice {i}");

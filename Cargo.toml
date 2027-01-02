@@ -4,7 +4,7 @@ members = ["crates/*", "xtask"]
 default-members = ["crates/app"]
 
 [workspace.package]
-version = "0.2.8-alpha"
+version = "0.2.9-alpha"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"
@@ -51,6 +51,9 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.podbooth-audio]
+opt-level = 3
+
+[profile.dev.package.podbooth-voice]
 opt-level = 3
 
 # Works on every pixel, which takes ten times as long otherwise.

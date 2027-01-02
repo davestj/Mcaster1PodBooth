@@ -7,6 +7,7 @@ mod clock;
 mod find;
 mod key;
 mod talk;
+mod voice;
 mod wire;
 
 use std::collections::BTreeMap;
@@ -21,6 +22,7 @@ use tokio::sync::watch;
 
 use chat::Chat;
 pub use chat::{Draft, LONGEST as LONGEST_MESSAGE, Member, Message};
+pub use voice::{Packet, Voices};
 
 const FILE: &str = "net.toml";
 /// Letters in the name of a booth.
@@ -49,6 +51,8 @@ pub struct Config {
     pub here: bool,
     /// As a co-host: the hostmaster may start and stop our recording.
     pub allowed: bool,
+    /// Our microphone goes to the others, and we hear them.
+    pub voice: bool,
     /// Whose numbers were compared.
     pub peers: Vec<Peer>,
 }
@@ -58,7 +62,7 @@ impl Default for Config {
         let host = gethostname::gethostname().to_string_lossy().into_owned();
         let name = tidy(&host.split('.').next().unwrap_or_default().replace('-', " "));
         let name = if name.is_empty() { "PodBooth".to_owned() } else { name };
-        Self { on: false, name, role: Role::default(), port: 0, here: false, allowed: false, peers: Vec::new() }
+        Self { on: false, name, role: Role::default(), port: 0, here: false, allowed: false, voice: false, peers: Vec::new() }
     }
 }
 
@@ -100,6 +104,8 @@ pub struct Desk {
     pub stop: Option<String>,
     /// While the rundown runs.
     pub running: Option<Now>,
+    /// The hostmaster turned their voice off.
+    pub muted: bool,
 }
 
 /// The segment of the show that runs, as it concerns one person.
@@ -128,6 +134,8 @@ pub struct Ready {
     pub recording: Option<String>,
     /// What can be fetched.
     pub offers: Vec<Offer>,
+    /// They want to talk, and to hear the others.
+    pub voice: bool,
 }
 
 impl Ready {
@@ -137,6 +145,10 @@ impl Ready {
         self.problem.iter_mut().chain([&mut self.device, &mut self.level]).for_each(short);
         self.offers.truncate(500);
         self.offers.retain(|o| o.began.is_finite() && o.ended.is_finite() && o.recording.len() <= 64 && o.file.len() <= 300);
+        for offer in &mut self.offers {
+            offer.hushed.truncate(1000);
+            offer.hushed.retain(|(a, b)| a.is_finite() && b.is_finite() && a < b);
+        }
     }
 }
 
@@ -149,6 +161,9 @@ pub struct Offer {
     /// On the clock of the hostmaster, or 0.
     pub began: f64,
     pub ended: f64,
+    /// What is not for the listeners, in seconds from its beginning: coughs, and words behind the scenes.
+    #[serde(default)]
+    pub hushed: Vec<podbooth_core::Span>,
 }
 
 /// A recording on its way to us.
@@ -269,6 +284,7 @@ struct Inner {
     host: Mutex<Option<(String, u64)>>,
     news: Mutex<Vec<News>>,
     chat: Arc<Mutex<Chat>>,
+    voices: Arc<Voices>,
     wake: Arc<Mutex<Option<Wake>>>,
     /// Rises with everything that a connection may have to look at.
     bell: watch::Sender<u64>,
@@ -429,7 +445,8 @@ impl Net {
         let key = key::Key::load(&self.folder)?;
         let listener = podbooth_web::open(self.config().port, !self.here)?;
         listener.set_nonblocking(true)?;
-        let port = listener.local_addr()?.port();
+        let at = listener.local_addr()?;
+        let port = at.port();
         let inner = Arc::new(Inner {
             folder: self.folder.clone(),
             me: key.id.clone(),
@@ -448,6 +465,7 @@ impl Net {
             host: Mutex::default(),
             news: Mutex::default(),
             chat: self.chat.clone(),
+            voices: Arc::new(Voices::open(at)?),
             wake: self.wake.clone(),
             bell: watch::Sender::new(0),
         });
@@ -638,6 +656,21 @@ impl Net {
         if let Err(e) = save(&self.folder, &self.config, |c| c.allowed = allowed) {
             self.problem = Some(format!("{e:#}"));
         }
+    }
+
+    /// Whether we talk with the others. Without starting the network again.
+    pub fn set_voice(&mut self, on: bool) {
+        if let Err(e) = save(&self.folder, &self.config, |c| c.voice = on) {
+            self.problem = Some(format!("{e:#}"));
+        }
+        if let Some(inner) = self.inner() {
+            inner.changed();
+        }
+    }
+
+    /// The way to everyone whose voice is on. Another one after the network was started again.
+    pub fn voices(&self) -> Option<Arc<Voices>> {
+        self.inner().map(|i| i.voices.clone())
     }
 
     /// A moment on the clock of the hostmaster, which is ours if that's us.

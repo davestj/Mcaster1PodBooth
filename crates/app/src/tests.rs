@@ -874,6 +874,57 @@ fn a_cohost_reads_on_their_own_podbooth() {
     }
 }
 
+/// Without microphones and headphones, which tests leave alone.
+#[test]
+fn voices_go_on_when_both_want_it() {
+    let (here, there) = (folder("live-host"), folder("live-cohost"));
+    let [mut host, mut alex] = two_booths(&here, &there);
+    for w in [&mut host, &mut alex] {
+        click(w, "Done");
+        click(w, "Backstage");
+    }
+    click(&mut host, "Live voice");
+    host.get_by_label_contains("Waiting for co-hosts");
+    assert!(!state(&mut host).live.on() && !state(&mut alex).live.on());
+    click(&mut alex, "Live voice");
+    until("both are on", &mut [&mut host, &mut alex], |a, b| a.live.on() && b.live.on());
+    host.run_steps(3);
+    alex.run_steps(3);
+    for w in [&host, &alex] {
+        assert!(w.query_all_by_label("Live voice").count() == 2, "the box, and the word at the top");
+        w.get_by_label("Hold to cough");
+    }
+    assert!(alex.query_by_label("Talk to all co-hosts").is_none());
+    // Held, and let go of.
+    host.key_down(egui::Key::C);
+    host.run_steps(2);
+    host.get_by_label("Mic off");
+    host.key_up(egui::Key::C);
+    host.run_steps(2);
+    assert!(host.query_by_label("Mic off").is_none());
+    host.key_down(egui::Key::T);
+    until("Alex is told", &mut [&mut host, &mut alex], |_, b| b.live.word() == Some(("In your ear", false)));
+    host.key_up(egui::Key::T);
+    until("it is over", &mut [&mut host, &mut alex], |_, b| b.live.word() == Some(("Live voice", true)));
+    // Only who sits somewhere gets told that they are muted.
+    let id = state(&mut host).booths.paired()[0].id.clone();
+    state(&mut host).settings.prompter.add();
+    state(&mut host).settings.prompter.seat(1, &format!("{}{id}", crate::prompter::BOOTH));
+    host.run_steps(2);
+    click(&mut host, "Mute Person 2");
+    until("Alex is muted", &mut [&mut host, &mut alex], |_, b| b.live.word() == Some(("Mic off", false)));
+    alex.run_steps(3);
+    alex.get_by_label_contains("turned your microphone off");
+    click(&mut host, "Mute Person 2");
+    until("Alex is back", &mut [&mut host, &mut alex], |_, b| b.live.word() == Some(("Live voice", true)));
+    state(&mut alex).booths.net.set_voice(false);
+    until("both are off", &mut [&mut host, &mut alex], |a, b| !a.live.on() && !b.live.on());
+    drop((host, alex));
+    for at in [here, there] {
+        std::fs::remove_dir_all(at).unwrap();
+    }
+}
+
 #[test]
 fn the_recording_of_a_cohost_is_lined_up() {
     let (here, there) = (folder("joint-host"), folder("joint-cohost"));
@@ -890,13 +941,16 @@ fn the_recording_of_a_cohost_is_lined_up() {
         writer.write(&sound).unwrap();
         writer.finish().unwrap();
         let take = episode.info.takes.last_mut().unwrap();
+        // A cough one second after the beginning.
+        take.tracks[0].voice.hushed = vec![(1.0, 1.5)];
         (take.frames, take.complete, take.joint) = (u64::from(rate) * 6, true, Some(podbooth_core::Joint { began, ..joint }));
         state.joint_done(1, None);
         state.show_take(Some(1));
     };
     let joint = podbooth_core::Joint { recording: "one".into(), ..Default::default() };
+    let muted = [(other.clone(), vec![(4.0, 4.5)])].into();
     let others = [(other, "Alex".to_owned())].into();
-    record(state(&mut host), 48_000, 100.0, podbooth_core::Joint { others, ..joint.clone() }, "Kim");
+    record(state(&mut host), 48_000, 100.0, podbooth_core::Joint { others, muted, ..joint.clone() }, "Kim");
     state(&mut host).room = Room::Edit;
     host.run_steps(3);
     host.get_by_label_contains("Still to come: Alex");
@@ -910,6 +964,7 @@ fn the_recording_of_a_cohost_is_lined_up() {
     let episode = &state.episodes[0];
     let take = &episode.info.takes[0];
     assert_eq!((take.tracks[1].name.as_str(), take.seconds()), ("Alex", 6.0));
+    assert_eq!(take.tracks[1].voice.hushed, [(2.25, 2.75), (4.0, 4.5)], "Alex's cough on our clock, and when we muted them");
     for path in episode.paths(take) {
         let (mut reader, mut sound) = (podbooth_codecs::TakeReader::open(&path).unwrap(), Vec::new());
         assert_eq!((reader.rate, reader.frames), (48_000, 48_000 * 6));

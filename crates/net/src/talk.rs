@@ -23,6 +23,7 @@ use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 use crate::clock;
 use crate::key::{Key, hex, id};
+use crate::voice::Keys;
 use crate::wire::{Line, PROTOCOL, Word};
 use crate::{Ask, Inner, Link, News, Offer, Pairing, Part, Peer, Role, Roll, lock, tidy};
 
@@ -200,7 +201,11 @@ impl Talk {
         }
         inner.changed();
         other.line.befriend();
-        let result = self.listen(&mut other, number).await;
+        let mut lane = None;
+        let result = self.listen(&mut other, number, &mut lane).await;
+        if let Some(session) = lane {
+            inner.voices.remove(&other.id, session);
+        }
         let mut host = lock(&inner.host);
         if host.as_ref().is_some_and(|(_, n)| *n == number) {
             *host = None;
@@ -214,7 +219,8 @@ impl Talk {
         result
     }
 
-    async fn listen(&self, other: &mut Other, number: u64) -> Result<()> {
+    /// `lane` is that of our voice, as long as it is on.
+    async fn listen(&self, other: &mut Other, number: u64, lane: &mut Option<u32>) -> Result<()> {
         let inner = &self.inner;
         let mut bell = inner.bell.subscribe();
         let mut pulse = tokio::time::interval(PULSE);
@@ -225,7 +231,12 @@ impl Talk {
         *lock(&inner.clock) = clock::Clock::default();
         let mut told = None;
         loop {
-            let own = lock(&inner.own).clone();
+            let mut own = lock(&inner.own).clone();
+            own.voice = inner.config().voice;
+            if let Some(session) = lane.take_if(|_| !own.voice) {
+                inner.voices.remove(&other.id, session);
+                inner.changed();
+            }
             if told.as_ref() != Some(&own) {
                 other.line.say(&Word::Ready(own.clone())).await?;
                 told = Some(own);
@@ -273,6 +284,19 @@ impl Talk {
                             }
                         }
                         Word::Free => *lock(&inner.part) = None,
+                        Word::Voice { session, ours, yours } => {
+                            // We may have turned it off meanwhile.
+                            if inner.config().voice {
+                                inner.voices.add(&other.id, &Keys { session, ours: yours, theirs: ours })?;
+                                *lane = Some(session);
+                                other.line.say(&Word::VoiceAt { port: inner.voices.port()? }).await?;
+                            }
+                        }
+                        Word::VoiceEnd => {
+                            if let Some(session) = lane.take() {
+                                inner.voices.remove(&other.id, session);
+                            }
+                        }
                         Word::No { .. } => {
                             *lock(&inner.part) = None;
                             return Ok(());
@@ -403,7 +427,12 @@ impl Talk {
             lock(&inner.news).push(News { text: format!("{name} is connected."), bad: false });
         }
         inner.link(&id, Link::Connected);
-        let why = match self.lead(other).await {
+        let mut lane = None;
+        let why = self.lead(other, address, &mut lane).await;
+        if let Some(session) = lane {
+            inner.voices.remove(&id, session);
+        }
+        let why = match why {
             Ok(why) => why,
             Err(_) => "Connection lost. Trying again.".to_owned(),
         };
@@ -497,7 +526,7 @@ impl Talk {
     }
 
     /// Sends what is new, until the connection ends. Says why it did.
-    async fn lead(&self, mut other: Other) -> Result<String> {
+    async fn lead(&self, mut other: Other, address: SocketAddr, lane: &mut Option<u32>) -> Result<String> {
         let inner = &self.inner;
         other.line.befriend();
         let mut bell = inner.bell.subscribe();
@@ -506,6 +535,8 @@ impl Talk {
         let (mut desk, mut roll, mut free) = (None, None, false);
         let log = lock(&inner.chat).log.clone();
         other.line.say(&Word::Log { log: log.clone() }).await?;
+        // What they said in an earlier connection.
+        lock(&inner.ready).remove(&other.id);
         // Nothing until they said what they have seen.
         let (mut seen, mut people) = (None, Vec::new());
         loop {
@@ -520,6 +551,18 @@ impl Talk {
                     *number = message.number;
                     other.line.say(&Word::Chat(message)).await?;
                 }
+            }
+            let voice = inner.config().voice && lock(&inner.ready).get(&other.id).is_some_and(|r| r.voice);
+            if voice && lane.is_none() {
+                let keys = Keys::new()?;
+                inner.voices.add(&other.id, &keys)?;
+                *lane = Some(keys.session);
+                other.line.say(&Word::Voice { session: keys.session, ours: keys.ours, yours: keys.theirs }).await?;
+                inner.changed();
+            } else if let Some(session) = lane.take_if(|_| !voice) {
+                inner.voices.remove(&other.id, session);
+                other.line.say(&Word::VoiceEnd).await?;
+                inner.changed();
             }
             let want = lock(&inner.desks).get(&other.id).cloned();
             match want {
@@ -546,6 +589,8 @@ impl Talk {
                     match word.context("closed")? {
                         Word::No { why } => return Ok(tidy_reason(&why)),
                         Word::Ask { at } => other.line.say(&Word::Time { at, here: clock::seconds(Instant::now()) }).await?,
+                        // To the address where we reached them, so that they can't send it elsewhere.
+                        Word::VoiceAt { port } => inner.voices.aim(&other.id, address.ip(), port),
                         Word::Ready(mut ready) => {
                             ready.tidy();
                             lock(&inner.ready).insert(other.id.clone(), ready);

@@ -5,8 +5,10 @@ use eframe::egui::{self, Color32, ComboBox, Key, RichText, TextEdit, Ui, WidgetI
 use podbooth_net::{LONGEST_MESSAGE, Role};
 
 use crate::booths::Booths;
+use crate::live::{self, Live};
 use crate::parts::dim;
 use crate::prompter::{self, Prompter};
+use crate::state::Settings;
 use crate::theme::{self, DIM, GOLD, GREEN, TEXT};
 
 /// What producers say most.
@@ -29,7 +31,7 @@ impl Backstage {
         messages.iter().filter(|m| m.number > self.seen && m.from != me).count()
     }
 
-    pub fn show(&mut self, ui: &mut Ui, booths: &Booths, prompter: &mut Prompter, settings: &prompter::Settings) {
+    pub fn show(&mut self, ui: &mut Ui, booths: &mut Booths, live: &mut Live, prompter: &mut Prompter, settings: &mut Settings) {
         if booths.net.port().is_none() {
             self.open = false;
         }
@@ -41,15 +43,21 @@ impl Backstage {
         egui::Window::new("Backstage")
             .open(&mut open)
             .collapsible(false)
-            .default_size(vec2(330.0, 340.0))
+            .default_size(vec2(330.0, 440.0))
             .min_width(260.0)
-            .default_pos(screen.right_bottom() - vec2(366.0, 440.0))
+            .default_pos(screen.right_bottom() - vec2(366.0, 540.0))
             .constrain_to(screen.shrink(6.0))
             .show(ui.ctx(), |ui| {
-                if booths.net.config().role == Role::Hostmaster {
-                    cues(ui, prompter, settings);
-                    ui.separator();
-                }
+                // In a low window it scrolls, so that the chat keeps its place.
+                let most = (screen.height() - 290.0).max(130.0);
+                egui::ScrollArea::vertical().id_salt("tools").max_height(most).show(ui, |ui| {
+                    live::panel(ui, live, booths, &mut settings.others_gain);
+                    if booths.net.config().role == Role::Hostmaster {
+                        ui.separator();
+                        cues(ui, prompter, &settings.prompter);
+                    }
+                });
+                ui.separator();
                 self.chat(ui, booths);
             });
         self.open = open;

@@ -17,6 +17,7 @@ use crate::backstage::Backstage;
 use crate::booths::Booths;
 use crate::cameras::{self, Cameras, Choice, Eye, Filming, Sight};
 use crate::cover::Cover;
+use crate::live::Live;
 use crate::prompter::{self, Prompter, Reading};
 use crate::rundown::Rundown;
 use crate::screens::{self, Screen};
@@ -91,6 +92,8 @@ pub struct Settings {
     /// Whether the microphones are heard while recording, and how loud, in dB.
     pub hear: bool,
     pub hear_gain: f32,
+    /// How loud the others in the show are, in dB.
+    pub others_gain: f32,
     pub prompter: prompter::Settings,
     /// For every camera that was used, by id.
     pub cameras: BTreeMap<String, Choice>,
@@ -107,6 +110,7 @@ impl Default for Settings {
             plain: false,
             hear: false,
             hear_gain: 0.0,
+            others_gain: 0.0,
             prompter: prompter::Settings::default(),
             cameras: BTreeMap::new(),
         }
@@ -175,6 +179,8 @@ pub struct State {
     pub inputs: Vec<Device>,
     /// Only for this run.
     pub forced_input: Option<String>,
+    /// Where the others are heard, only for this run.
+    pub forced_output: Option<String>,
     pub input: Option<Input>,
     monitor: Option<Monitor>,
     /// The input was opened with a short delay.
@@ -188,6 +194,7 @@ pub struct State {
     pub studio: Studio,
     pub booths: Booths,
     pub backstage: Backstage,
+    pub live: Live,
     pub together: Together,
     pub rundown: Rundown,
     pub cameras: Cameras,
@@ -289,6 +296,7 @@ impl State {
             devices: None,
             inputs: Vec::new(),
             forced_input: None,
+            forced_output: None,
             input: None,
             monitor: None,
             quick: false,
@@ -300,6 +308,7 @@ impl State {
             studio: Studio::new(&folder),
             booths: Booths::new(&folder),
             backstage: Backstage::default(),
+            live: Live::default(),
             together: Together::default(),
             rundown: Rundown::default(),
             cameras: Cameras::default(),
@@ -755,7 +764,7 @@ impl State {
     }
 
     fn listen(&mut self, seconds: f32) {
-        let wanted = self.room == Room::Record || self.recording() || self.stands_by();
+        let wanted = self.room == Room::Record || self.recording() || self.stands_by() || (self.live.on() && !cfg!(test));
         if !wanted {
             (self.input, self.recorder) = (None, Recorder::Off);
         } else if self.input.is_none() && !matches!(self.recorder, Recorder::Broken(_)) {
@@ -772,6 +781,7 @@ impl State {
         while let Some(event) = self.input.as_ref().and_then(Input::poll) {
             match event {
                 Event::Ready(format) => {
+                    self.live.mouth = false;
                     let count = usize::from(format.inputs);
                     self.levels = vec![Level::default(); count];
                     self.recorder = Recorder::Ready(format);
@@ -932,13 +942,17 @@ impl State {
 
     /// Nothing of ours plays.
     fn quiet(&self) -> bool {
-        self.player.is_none() && self.shots.is_empty()
+        self.player.is_none() && self.shots.is_empty() && !self.live.has_ear()
     }
 
     fn hear(&mut self) {
         if !self.settings.hear || self.input.is_none() {
             self.monitor = None;
             return;
+        }
+        if self.monitor.is_none() && self.player.is_none() && self.shots.is_empty() && self.format().is_some() {
+            // The others come back once we hear ourselves, see `listen_to_others`.
+            self.live.close_ear();
         }
         if !self.quick && matches!(self.recorder, Recorder::Ready(_)) && self.quiet() {
             // Open it again, for a shorter delay. A recording is never interrupted for that.
@@ -982,6 +996,7 @@ impl State {
     fn take_done(&mut self, files: &[podbooth_audio::Take]) {
         self.end_rundown();
         self.silence();
+        self.end_hushed(files.iter().map(podbooth_audio::Take::seconds).fold(0.0, f64::max));
         let Some(episode) = self.episode.and_then(|i| self.episodes.get_mut(i)) else { return };
         let Some(take) = episode.info.takes.last_mut() else { return };
         (take.frames, take.complete) = (files.iter().map(|f| f.frames).max().unwrap_or(0), true);
@@ -1391,6 +1406,7 @@ impl State {
         self.work_together();
         self.film();
         self.hear();
+        self.work_live();
         self.sounds();
         if let Some(done) = self.importing.as_ref().and_then(Job::poll) {
             self.importing = None;
@@ -1504,6 +1520,7 @@ impl State {
             || self.wizard.is_some()
             || self.arrives()
             || self.prompter.running()
+            || self.live.on()
     }
 
     /// Loudness for the booth, 0 to 1.

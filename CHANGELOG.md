@@ -1,5 +1,18 @@
 # What's new in Mcaster1PodBooth
 
+## 0.2.9-alpha - 2027-01-01
+
+- Live voice: everyone in the show hears everyone else on headphones, and never their own voice coming back. Turn it on in Backstage, on
+  each PodBooth: nobody's microphone goes out before they turned it on themselves, and a word at the top shows it all the time.
+- A word in the ear: the hostmaster holds "Talk to" for one person, or the T key for all co-hosts. The episode leaves it out.
+- Cough button, or the C key, as long as it is held. It works for a recording alone too.
+- The hostmaster can mute anyone.
+- The recordings keep all of it. What was hushed is only noted in the take, for co-hosts too, and "Put back in" in Edit brings it back.
+- Voices are encrypted with new keys for every connection, take a way of their own, and a lost packet is not heard. About 0.1 seconds
+  from one microphone to the other person's ear, measured on one Mac.
+- Everyone needs headphones: there is no echo cancellation yet. Leave live voice off if you sit in one room.
+- Update all PodBooths of a show: older ones have no live voice.
+
 ## 0.2.8-alpha - 2027-01-01
 
 - Fixed: "Connect" often failed when the other computer is in more than one network, as with cable and Wi-Fi at once, a VPN or Docker.

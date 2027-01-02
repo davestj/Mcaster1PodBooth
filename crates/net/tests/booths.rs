@@ -184,7 +184,8 @@ fn they_find_each_other() {
     host.net.connect(&found.id);
     until("both show a number", || Some((host.net.pairing()?, alex.net.pairing()?)));
     drop(alex);
-    until("Alex is gone", || host.net.booths().is_empty().then_some(()));
+    // Other tests may have theirs in the list.
+    until("Alex is gone", || host.net.booths().iter().all(|b| b.id != found.id).then_some(()));
 }
 
 #[test]
@@ -272,7 +273,14 @@ fn recordings_come_to_the_hostmaster() {
     let sound: Vec<u8> = (0..3_000_000u32).map(|n| (n.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
     let (from, to) = (folder.join("take.wav"), folder.join("fetched"));
     std::fs::write(&from, &sound).unwrap();
-    let offer = Offer { recording: "one".into(), file: "take.wav".into(), size: sound.len() as u64, began: 5.0, ended: 9.0 };
+    let offer = Offer {
+        recording: "one".into(),
+        file: "take.wav".into(),
+        size: sound.len() as u64,
+        began: 5.0,
+        ended: 9.0,
+        hushed: vec![(1.0, 2.0)],
+    };
     alex.net.offer([(("one".into(), "take.wav".into()), from)].into());
     let odd = Offer { file: "x".repeat(400), ..offer.clone() };
     alex.net.ready(Ready { offers: vec![offer.clone(), odd], ..Ready::default() });

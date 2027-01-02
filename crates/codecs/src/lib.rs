@@ -304,6 +304,7 @@ impl Lane {
                 at: 0,
                 tail: Vec::new(),
                 fade: rate as usize / 100,
+                hushed: voice.hushed.iter().map(|(a, b)| (a * f64::from(rate), b * f64::from(rate))).collect(),
                 one: Vec::new(),
             },
             voice,
@@ -408,6 +409,8 @@ struct Cutter {
     /// The sound that a cut interrupted fades out below what follows, so that no cut clicks.
     tail: Vec<VecDeque<f32>>,
     fade: usize,
+    /// Silent from one frame to another.
+    hushed: Vec<Span>,
     one: Vec<f32>,
 }
 
@@ -472,6 +475,14 @@ impl Cutter {
         self.reader.read(frames, &mut self.one)?;
         let mut out = split(&self.one, self.reader.channels, sides(&self.reader));
         out.iter_mut().for_each(|side| side.resize(frames, 0.0));
+        let (begin, end, fade) = (self.at as f64, self.at as f64 + frames as f64, self.fade as f64);
+        for (from, to) in self.hushed.iter().filter(|(from, to)| *from < end + fade && *to > begin - fade) {
+            // Fades before it and after it, so that nothing of it is heard.
+            for (i, at) in (0..frames).map(|i| (i, begin + i as f64)) {
+                let gain = ((from - at).max(at - to) / fade).clamp(0.0, 1.0) as f32;
+                out.iter_mut().for_each(|side| side[i] *= gain);
+            }
+        }
         Ok(out)
     }
 }
@@ -636,6 +647,18 @@ mod tests {
         assert_eq!(all(&mut mix, 7), [], "it stays at the end");
         mix.seek(7000).unwrap();
         assert_eq!(all(&mut mix, 333), cut[7000..], "the size of the parts makes no difference");
+
+        // A cough of the first microphone. The second one goes on, and so does the time.
+        sound.files[0].1.hushed = vec![(0.15, 0.2), (0.6, 0.7)];
+        let mut mix = Mix::open(&sound).unwrap();
+        let hushed = all(&mut mix, 1000);
+        assert_eq!((hushed.len(), hushed[500], hushed[19_000]), (21_000, cut[500], cut[19_000]));
+        for (at, from) in [(1300, 7300), (3500, 9500), (10_800 + 1000, 28_800 + 1000)] {
+            assert!((hushed[at] - whole[from] / 2.0).abs() < 0.0001, "{at}");
+        }
+        assert!(jump(&hushed[..11_000]) < 0.002);
+        mix.seek(7000).unwrap();
+        assert_eq!(all(&mut mix, 333), hushed[7000..]);
 
         // With every effect it stays as long as it was, wherever it is begun.
         for (_, voice) in &mut sound.files {

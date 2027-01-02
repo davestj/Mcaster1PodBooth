@@ -48,6 +48,9 @@ Standalone podcast studio in Rust. Read `docs/REQUIREMENTS.md`, `docs/DESIGN.md`
 - Two programs recording together, without a microphone: two folders that know each other with `here = true`, the co-host's with
   `allowed = true`, both with `--input "Loopback Audio"`. `--record` waits until everyone is ready.
 - macOS does not draw a window that is covered. A `--screenshot` of the teleprompter waits forever until its window is in front.
+- `crates/voice` is live voice. `--example echo -- "Loopback Audio" 30 out.wav` measures the way from microphone to ear through real
+  devices: that device gives back 14 % of what is played on it. Two windows: `voice = true` in both `net.toml`, and always
+  `--output "Loopback Audio"`, or it comes out of Dave's loudspeakers.
 - `crates/web` is the web server. The admin area answers only on this computer, never through nginx or under another name. Pages have no
   scripts. Tests listen on 127.0.0.1 only: the firewall of macOS holds back a freshly built program on any other address.
 - `PUBLISH=folder cargo test --release -p podbooth-app publish_it -- --ignored --nocapture` does what the Publish button does, with
@@ -56,7 +59,7 @@ Standalone podcast studio in Rust. Read `docs/REQUIREMENTS.md`, `docs/DESIGN.md`
 ## Releases
 
 Release early and often (Dave, 2026-12-31): finished work with passing automated checks goes out as a new version right away. Nobody
-has to try it first. Testers give feedback afterwards. What is untested stands in the release notes as known, not as a question to Dave.
+has to try it first. Connecting real PodBooths on several computers is the very last test (Dave, 2027-01-01): don't ask for it before. Testers give feedback afterwards. What is untested stands in the release notes as known, not as a question to Dave.
 
 Versions count up by one in the last place: 0.2.2, 0.2.3, up to 0.2.99, then 0.3.1 up to 0.3.99, and so on. There is no 0.3.0
 (Dave, 2026-12-31).

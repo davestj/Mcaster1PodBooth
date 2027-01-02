@@ -37,7 +37,7 @@ agent. Two hostmasters in one show are refused.
 |---|---|
 | Assignment, scripts, scrolling, rundown, cues, chat, states | One encrypted connection for each booth, messages in order |
 | Time | The hostmaster's clock, measured again and again, so that takes line up |
-| Voices | Opus, about 20 to 40 ms in a good network |
+| Voices | Opus at 96 kbps in packets of 10 ms over UDP, encrypted. Measured from microphone to ear on one Mac: 96 ms |
 | Pictures | H.264 from the chip of the computer, small for the preview, full size when on air |
 | Recordings | Each booth records itself in full quality. After the show the files go to the hostmaster and continue after an interruption |
 
@@ -48,6 +48,13 @@ separate rooms everyone hears everyone but themselves (mix-minus).
 
 **Chat.** The hostmaster's PodBooth keeps the log and numbers it. A co-host says which number it saw last, and keeps what was written
 there until it comes back in the log. Private messages pass through the hostmaster's PodBooth, which doesn't show them.
+
+**Live voice** (`crates/voice`). All voices meet at the hostmaster, who sends each person the sum of everyone else. The keys of a voice
+come over the TLS connection, one for each direction, new each time. The hostmaster sends first, to the address of that connection, and
+the co-host answers where it came from, so only the co-host's firewall has to let PodBooth in, as before. Each packet also holds the
+piece before, so a single loss is made good. The receiver waits longer after it ran dry, and comes closer to the present again in a
+pause. Talkback, coughs and muting are noted as `Voice::hushed` in seconds of the take; a co-host's come along in `Offer::hushed`.
+Still missing: echo cancellation, for people with loudspeakers.
 
 **Running the show.** The rundown belongs to the episode (`EpisodeInfo::rundown`), and only the hostmaster has it. `Desk.running` tells
 a booth the segment, whether its person is on or next, and when the segment ends on the hostmaster's clock. So nothing has to be sent
@@ -196,7 +203,7 @@ Step 1 alone already does what the request begins with: four booths, one Wi-Fi, 
 | Finding booths | `mdns-sd` | In use |
 | Encryption | `rustls` with `ring`; `rcgen` for the keys | In use; new |
 | Web server | `axum` on `tokio`, pages in Rust | New here, in use in `Mcaster1DNMS` |
-| Voices | `opus-pure`, `ropus` or `opus-rs` | Pure Rust, to be compared |
+| Voices | `opus-pure` | In use. Decoded by libopus it is as good as libopus itself; `ropus` needs a C compiler, `opus-rs` is its older relative |
 | Echo | `sonora` or `aec3` | Pure Rust, to be compared |
 | Calls | `str0m` with its `rust-crypto` feature | Pure Rust, to be tried |
 | Speech to text | `candle` with Whisper | To be measured |
