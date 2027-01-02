@@ -4,6 +4,7 @@
 use eframe::egui::{self, ComboBox, Id, Modal, RichText, ScrollArea, Ui, WidgetInfo, vec2};
 use podbooth_audio::{Device, Output};
 
+use crate::cohost;
 use crate::live;
 use crate::parts::{self, dim};
 use crate::state::State;
@@ -18,16 +19,18 @@ pub enum Page {
     Sound,
     Teleprompter,
     Net,
+    Ai,
     Web,
     Files,
     About,
 }
 
 impl Page {
-    pub const ALL: [Self; 7] = [Self::General, Self::Sound, Self::Teleprompter, Self::Net, Self::Web, Self::Files, Self::About];
+    pub const ALL: [Self; 8] =
+        [Self::General, Self::Sound, Self::Teleprompter, Self::Net, Self::Ai, Self::Web, Self::Files, Self::About];
 
     pub fn label(self) -> &'static str {
-        ["General", "Sound", "Teleprompter", "PodCasterNet", "Web server", "Files", "About"][self as usize]
+        ["General", "Sound", "Teleprompter", "PodCasterNet", "AI co-host", "Web server", "Files", "About"][self as usize]
     }
 
     pub fn from_option(name: &str) -> Option<Self> {
@@ -195,6 +198,7 @@ fn contents(ui: &mut Ui, state: &mut State, page: Page) {
             );
             state.booths.controls(ui, &mut state.settings.prompter);
         }
+        Page::Ai => cohost::controls(ui, state),
         Page::Web => {
             dim(
                 ui,

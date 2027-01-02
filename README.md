@@ -43,6 +43,7 @@ every push. Keep copies of recordings that matter.
 | **Cameras** | Several at once on the Mac, an iPhone included, each in a file of its own, in step with the sound |
 | **Teleprompter** | For up to eight people: on a monitor, a TV over AirPlay, or any phone, tablet or browser by scanning a code |
 | **PodCasterNet** | Several PodBooths in one show: the hostmaster finds the others on the Wi-Fi, and everyone reads their own script on their own computer, with a chat backstage and cues such as "wrap up". A rundown with a show clock tells everyone when they are on or next, and breaking news slides into the scripts. One press records everyone at home in full quality, and the recordings come to the hostmaster, lined up. Everyone hears each other live, the hostmaster can say a word into one ear, and there is a cough button. Growing step by step, see the [plan](docs/PODCASTERNET.md) |
+| **AI co-host** | A model in Ollama on your own computer sits in the show, knows the script and the rundown, and answers in the chat backstage. Always labeled as an AI, for your co-hosts and for your listeners. It writes for now, and gets a voice next |
 | **Soundboard** | Jingles on F1 to F12 while you record; they stay separate from the voices, so they can still be moved out |
 | **Edit** | Cut, trim, bring back, undo and zoom; your recordings are never changed |
 | **Video** | Choose who is seen, or let PodBooth follow who talks; up to four people side by side; names on screen; MP4 in 1080p |
@@ -93,6 +94,7 @@ that.
 | `podbooth-publish` | RSS feed, HTTPS, SFTP, SCP |
 | `podbooth-web` | The web server, its admin area and the guide for nginx |
 | `podbooth-voice` | Live voice: compression, late and lost packets, and everyone's own mix |
+| `podbooth-ai` | Talks to Ollama for the AI co-host |
 | `podbooth-net` | PodCasterNet: finding, pairing and the connections between PodBooths |
 | `podbooth-scene` | The 3D booth and icons |
 | `podbooth-app` | The window |

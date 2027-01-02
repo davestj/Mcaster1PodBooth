@@ -1,5 +1,16 @@
 # What's new in Mcaster1PodBooth
 
+## 0.2.11-alpha - 2027-01-01
+
+- AI co-host: a model in Ollama, on this computer or another one, sits in your show. Choose it in Preferences, AI co-host, where the
+  models and characters that Ollama has are listed. PodBooth wakes it before the show, as that can take half a minute.
+- It knows the show, the notes, the script, its own lines, and which segment of the rundown is on.
+- It answers in Backstage when somebody writes its name, or writes to it privately. What was private never goes into an answer that
+  everyone reads.
+- It always has (AI) behind its name. When it helped while you recorded, the notes for listeners say so, and Plan shows that line.
+- It writes and has no voice yet. Facts it tells can be wrong.
+- With Ollama on another computer, the script and the chat go there without encryption. Preferences says so.
+
 ## 0.2.10-alpha - 2027-01-01
 
 - Preferences: one window for everything about PodBooth, behind a button that says so, or Cmd and comma (Ctrl on Windows and Linux).

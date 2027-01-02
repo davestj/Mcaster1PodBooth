@@ -5,6 +5,7 @@
 mod backstage;
 mod booths;
 mod cameras;
+mod cohost;
 mod cover;
 mod finder;
 mod icons;

@@ -1089,3 +1089,124 @@ fn a_show_runs_by_its_rundown() {
     drop(w);
     std::fs::remove_dir_all(at).unwrap();
 }
+
+/// Answers like Ollama, and keeps what the model got to read.
+fn ollama() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = heard.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (mut first, mut length) = (String::new(), 0);
+            reader.read_line(&mut first).unwrap();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = n.trim().parse().unwrap();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let answer = match first.split(' ').nth(1).unwrap() {
+                "/api/tags" => r#"{"models":[{"name":"cohost-morgan:latest"},{"name":"nomic-embed-text:latest"}]}"#.to_owned(),
+                "/api/show" => r#"{"system":"You are Morgan Ellis, a music journalist."}"#.to_owned(),
+                "/api/chat" => {
+                    let mut heard = kept.lock().unwrap();
+                    heard.push(String::from_utf8(body).unwrap());
+                    format!(r#"{{"message":{{"role":"assistant","content":"Morgan: Answer {}."}}}}"#, heard.len())
+                }
+                _ => "{}".to_owned(),
+            };
+            let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", answer.len());
+            stream.write_all((head + &answer).as_bytes()).unwrap();
+        }
+    });
+    (address, heard)
+}
+
+#[test]
+fn an_ai_sits_in_the_show() {
+    use crate::prefs::Page;
+    let (here, there) = (folder("ai-host"), folder("ai-cohost"));
+    let [mut host, mut alex] = two_booths(&here, &there);
+    let (address, heard) = ollama();
+    state(&mut host).episodes[0].info.script = "Tonight we talk about barns.".into();
+    // Written before it came: not for it.
+    state(&mut host).booths.net.say(None, "Morgan is not here yet");
+    state(&mut host).settings.ai.address = address;
+    state(&mut host).prefs.open_at(Page::Ai);
+    until("the models are there", &mut [&mut host, &mut alex], |a, _| !a.cohost.waits());
+    host.run_steps(3);
+    host.get_by_role_and_label(Role::ComboBox, "Character").click();
+    host.run_steps(4);
+    assert!(host.query_by_label_contains("nomic").is_none(), "that one can't talk");
+    click(&mut host, "cohost-morgan");
+    click(&mut host, "AI co-host in the show");
+    until("it is ready", &mut [&mut host, &mut alex], |a, _| a.cohost.is_ready());
+    host.run_steps(3);
+    host.get_by_label_contains("Morgan is in the show");
+    until("Alex sees it", &mut [&mut host, &mut alex], |_, b| b.booths.net.people().iter().any(|p| p.name == "Morgan (AI)"));
+    click(&mut host, "Done");
+
+    // Spoken to by a co-host, and not when somebody says something else.
+    state(&mut alex).booths.net.say(None, "Nice weather");
+    state(&mut alex).booths.net.say(None, "Morgan, do you like barns?");
+    until("it answers", &mut [&mut host, &mut alex], |_, b| {
+        b.booths.net.chat().0.iter().any(|m| m.name == "Morgan (AI)" && m.text == "Answer 1.")
+    });
+    let first = heard.lock().unwrap()[0].clone();
+    for part in
+        ["You are Morgan Ellis", "Friday Night Talk", "Pilot", "Tonight we talk about barns.", "Laptop of Alex: Nice weather"]
+    {
+        assert!(first.contains(part), "{part} is missing in {first}");
+    }
+
+    // Privately: the answer goes to Alex alone, and stays out of what others are told.
+    state(&mut alex).booths.net.say(Some("ai".into()), "I forgot my text");
+    until("a private answer", &mut [&mut host, &mut alex], |_, b| {
+        b.booths.net.chat().0.iter().any(|m| m.text == "Answer 2." && m.to.is_some())
+    });
+    assert!(state(&mut host).booths.net.chat().0.iter().all(|m| m.text != "Answer 2." && !m.text.contains("forgot")));
+    assert!(state(&mut host).episodes[0].info.ai.is_empty(), "nothing was recorded");
+    state(&mut host).booths.net.say(None, "And now, morgan?");
+    until("everyone reads it", &mut [&mut host, &mut alex], |a, b| {
+        [a, b].iter().all(|s| s.booths.net.chat().0.iter().any(|m| m.text == "Answer 3."))
+    });
+    let asked = heard.lock().unwrap().clone();
+    assert!(asked.len() == 3 && asked[1].contains("forgot") && !asked[2].contains("forgot") && !asked[2].contains("Answer 2"));
+    // Without a microphone there is no recording, so it only looks like one for this answer.
+    let format = podbooth_audio::InputFormat {
+        device: "Test".into(),
+        id: "test".into(),
+        format: "i32".into(),
+        rate: 48_000,
+        channels: 1,
+        inputs: 1,
+    };
+    let now = state(&mut host);
+    now.recorder = Recorder::Recording(format);
+    now.answered("Answer 4.", None, "Morgan");
+    now.answered("Answer 5.", None, "Morgan");
+    now.recorder = Recorder::Off;
+    assert_eq!(now.episodes[0].info.ai, ["Morgan"]);
+    let info = &state(&mut host).episodes[0].info;
+    assert!(info.public_notes().ends_with("Morgan, who helped with this episode, is an AI."));
+    host.run_steps(3);
+    host.get_by_label_contains("Listeners also read: Morgan");
+
+    // Gone again, for everyone.
+    state(&mut host).settings.ai.on = false;
+    until("it left", &mut [&mut host, &mut alex], |_, b| b.booths.net.people().iter().all(|p| !p.name.contains("(AI)")));
+    drop((host, alex));
+    for at in [here, there] {
+        std::fs::remove_dir_all(at).unwrap();
+    }
+}

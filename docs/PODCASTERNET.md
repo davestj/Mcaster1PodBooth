@@ -86,6 +86,11 @@ The hostmaster sees its next sentence before it is spoken and can stop it. It is
 real one without consent. Listeners are told, in the show and in the notes: Apple requires that when AI makes a material part of the
 sound. Within that, it may sound as human as it can.
 
+**In use since 0.2.11:** the chat part. The AI sits with the hostmaster (`crates/app/src/cohost.rs`, `crates/ai`), as the member `ai`
+of the chat, so older PodBooths show it too. It answers when its name is written, or privately. `remembered` keeps private messages out
+of answers for everyone. `EpisodeInfo::ai` holds who helped during a recording, and `public_notes` tells the listeners. On `mc1desktop`
+there is no graphics card: the smallest model took 10 s, and two larger ones gave nothing within 28 s (2027-01-01).
+
 An 8B model makes things up. Facts belong into its notes, and the hostmaster has the button.
 
 ## Guests from outside
@@ -206,7 +211,7 @@ Step 1 alone already does what the request begins with: four booths, one Wi-Fi, 
 | Encryption | `rustls` with `ring`; `rcgen` for the keys | In use; new |
 | Web server | `axum` on `tokio`, pages in Rust | New here, in use in `Mcaster1DNMS` |
 | Voices | `opus-pure` | In use. Decoded by libopus it is as good as libopus itself; `ropus` needs a C compiler, `opus-rs` is its older relative |
-| Echo | `sonora` or `aec3` | Pure Rust, to be compared |
+| Echo | `sonora` | Pure Rust, in use |
 | Calls | `str0m` with its `rust-crypto` feature | Pure Rust, to be tried |
 | Speech to text | `candle` with Whisper | To be measured |
 | Voice of the AI | System voices; a model on `tract-onnx` | To be proven |

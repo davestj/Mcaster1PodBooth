@@ -136,6 +136,9 @@ pub struct EpisodeInfo {
     pub number: u32,
     #[serde(default)]
     pub notes: String,
+    /// Names of AI co-hosts that helped while it was recorded. Listeners are told.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ai: Vec<String>,
     /// For the teleprompter. Listeners never see it.
     #[serde(default)]
     pub script: String,
@@ -456,6 +459,7 @@ impl Show {
             title: title.trim().to_owned(),
             number,
             notes: String::new(),
+            ai: Vec::new(),
             script: String::new(),
             scripts: BTreeMap::new(),
             created,
@@ -470,6 +474,26 @@ impl Show {
         let episode = Episode { folder, info };
         episode.save()?;
         Ok(episode)
+    }
+}
+
+impl EpisodeInfo {
+    /// What listeners are told about an AI that helped.
+    pub fn about_ai(&self) -> Option<String> {
+        let (last, before) = self.ai.split_last()?;
+        Some(match before {
+            [] => format!("{last}, who helped with this episode, is an AI."),
+            _ => format!("{} and {last}, who helped with this episode, are AIs.", before.join(", ")),
+        })
+    }
+
+    /// The notes as listeners get them.
+    pub fn public_notes(&self) -> String {
+        match self.about_ai() {
+            None => self.notes.clone(),
+            Some(ai) if self.notes.trim().is_empty() => ai,
+            Some(ai) => format!("{}\n\n{ai}", self.notes.trim_end()),
+        }
     }
 }
 
@@ -556,8 +580,10 @@ impl Episode {
         let cues: Vec<_> = take.cues.iter().map(|c| (c.at, &c.clip.file, c.clip.gain, c.clip.seconds)).collect();
         let sound = (&take.cuts, take.fade_in, take.fade_out, voices, chapters, clips, show.music.overlap, cues);
         // The first word stands for how files are made: another one makes every older file outdated.
-        let all =
-            format!("{:?}", ("stereo", sound, &info.title, info.number, &info.notes, &show.title, &show.author, &show.cover));
+        let all = format!(
+            "{:?}",
+            ("stereo", sound, &info.title, info.number, info.public_notes(), &show.title, &show.author, &show.cover)
+        );
         // Files from before there were such moments are still good.
         let all = all.replace(", hushed: []", "");
         hash(&all)

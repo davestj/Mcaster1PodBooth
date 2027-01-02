@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::backstage::Backstage;
 use crate::booths::Booths;
 use crate::cameras::{self, Cameras, Choice, Eye, Filming, Sight};
+use crate::cohost::{self, Cohost};
 use crate::cover::Cover;
 use crate::live::Live;
 use crate::prefs::{Page, Prefs};
@@ -103,6 +104,7 @@ pub struct Settings {
     pub others_gain: f32,
     /// Not chosen: on with loudspeakers.
     pub remove_echo: Option<bool>,
+    pub ai: cohost::Settings,
     pub prompter: prompter::Settings,
     /// For every camera that was used, by id.
     pub cameras: BTreeMap<String, Choice>,
@@ -124,6 +126,7 @@ impl Default for Settings {
             hear_gain: 0.0,
             others_gain: 0.0,
             remove_echo: None,
+            ai: cohost::Settings::default(),
             prompter: prompter::Settings::default(),
             cameras: BTreeMap::new(),
         }
@@ -208,6 +211,7 @@ pub struct State {
     pub studio: Studio,
     pub booths: Booths,
     pub backstage: Backstage,
+    pub cohost: Cohost,
     pub live: Live,
     pub together: Together,
     pub rundown: Rundown,
@@ -323,6 +327,7 @@ impl State {
             studio: Studio::new(&folder),
             booths: Booths::new(&folder),
             backstage: Backstage::default(),
+            cohost: Cohost::default(),
             live: Live::default(),
             together: Together::default(),
             rundown: Rundown::default(),
@@ -1470,6 +1475,7 @@ impl State {
         self.film();
         self.hear();
         self.work_live();
+        self.work_ai();
         self.sounds();
         if let Some(done) = self.importing.as_ref().and_then(Job::poll) {
             self.importing = None;
@@ -1582,6 +1588,7 @@ impl State {
             || !self.shots.is_empty()
             || self.wizard.is_some()
             || self.prefs.waits()
+            || self.cohost.waits()
             || self.arrives()
             || self.prompter.running()
             || self.live.on()

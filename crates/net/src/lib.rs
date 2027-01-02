@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use chat::Chat;
-pub use chat::{Draft, LONGEST as LONGEST_MESSAGE, Member, Message};
+pub use chat::{AI, Draft, LONGEST as LONGEST_MESSAGE, Member, Message};
 pub use voice::{Packet, Voices};
 
 const FILE: &str = "net.toml";
@@ -284,6 +284,8 @@ struct Inner {
     host: Mutex<Option<(String, u64)>>,
     news: Mutex<Vec<News>>,
     chat: Arc<Mutex<Chat>>,
+    /// What the AI is called that sits with us.
+    ai: Mutex<Option<String>>,
     voices: Arc<Voices>,
     wake: Arc<Mutex<Option<Wake>>>,
     /// Rises with everything that a connection may have to look at.
@@ -325,7 +327,8 @@ impl Inner {
         let (config, desks) = (self.config(), lock(&self.desks));
         let person = |p: &Peer| desks.get(&p.id).map(|(d, _)| d.person.clone()).filter(|n| !n.trim().is_empty());
         let others = config.peers.iter().map(|p| Member { id: p.id.clone(), name: person(p).unwrap_or_else(|| p.name.clone()) });
-        std::iter::once(Member { id: self.me.clone(), name: config.name.clone() }).chain(others).collect()
+        let ai = lock(&self.ai).clone().map(|name| Member { id: AI.to_owned(), name });
+        std::iter::once(Member { id: self.me.clone(), name: config.name.clone() }).chain(others).chain(ai).collect()
     }
 
     fn knows(&self, id: &str) -> bool {
@@ -465,6 +468,7 @@ impl Net {
             host: Mutex::default(),
             news: Mutex::default(),
             chat: self.chat.clone(),
+            ai: Mutex::default(),
             voices: Arc::new(Voices::open(at)?),
             wake: self.wake.clone(),
             bell: watch::Sender::new(0),
@@ -719,6 +723,31 @@ impl Net {
     }
 
     /// To everyone, or only to one.
+    /// As the hostmaster: an AI of this name is in the show, or none.
+    pub fn seat_ai(&self, name: Option<String>) {
+        let Some(inner) = self.inner() else { return };
+        let name = name.map(|n| tidy(&n));
+        let mut now = lock(&inner.ai);
+        if *now != name {
+            *now = name;
+            drop(now);
+            inner.bell.send_modify(|n| *n += 1);
+        }
+    }
+
+    /// What the AI may read: what everyone reads, and what is only for it.
+    pub fn chat_for_ai(&self) -> Vec<Message> {
+        let Some(inner) = self.inner() else { return Vec::new() };
+        lock(&inner.chat).after(0, AI)
+    }
+
+    pub fn say_as_ai(&self, to: Option<String>, text: &str) {
+        let Some(inner) = self.inner() else { return };
+        let (Some(name), Ok(key)) = (lock(&inner.ai).clone(), talk::nonce()) else { return };
+        lock(&inner.chat).add(&key, AI, &name, to, text);
+        inner.changed();
+    }
+
     pub fn say(&self, to: Option<String>, text: &str) {
         let Some(inner) = self.inner() else { return };
         let Ok(key) = talk::nonce() else { return };

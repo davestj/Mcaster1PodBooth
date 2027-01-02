@@ -20,6 +20,7 @@ getrandom = "0.4"
 image.workspace = true
 jiff.workspace = true
 mdns-sd = { version = "0.23", default-features = false }
+podbooth-ai = { path = "../ai" }
 podbooth-audio = { path = "../audio" }
 podbooth-camera = { path = "../camera" }
 podbooth-codecs = { path = "../codecs" }

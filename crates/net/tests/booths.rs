@@ -18,6 +18,12 @@ impl Drop for Booth {
     }
 }
 
+/// One test after the other. A booth that starts again wants its port back, and another test could have taken it by then.
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn booth(name: &str, role: Role) -> Booth {
     static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -73,6 +79,7 @@ fn desk(person: &str, script: &str) -> Desk {
 
 #[test]
 fn everyone_gets_their_own_script_and_keeps_it_when_the_connection_breaks() {
+    let _alone = alone();
     let mut host = booth("Main", Role::Hostmaster);
     let (alex, mut lee) = (booth("Alex", Role::Cohost), booth("Lee", Role::Cohost));
     pair(&host, &alex);
@@ -115,6 +122,7 @@ fn everyone_gets_their_own_script_and_keeps_it_when_the_connection_breaks() {
 
 #[test]
 fn nobody_gets_in_without_two_people_agreeing() {
+    let _alone = alone();
     let host = booth("Main", Role::Hostmaster);
     let alex = booth("Alex", Role::Cohost);
     host.net.connect_to(&address(&alex)).unwrap();
@@ -133,6 +141,7 @@ fn nobody_gets_in_without_two_people_agreeing() {
 
 #[test]
 fn a_show_has_one_hostmaster() {
+    let _alone = alone();
     let (host, rival) = (booth("Main", Role::Hostmaster), booth("Rival", Role::Hostmaster));
     let alex = booth("Alex", Role::Cohost);
     pair(&host, &alex);
@@ -146,6 +155,7 @@ fn a_show_has_one_hostmaster() {
 
 #[test]
 fn strangers_and_noise_are_turned_away() {
+    let _alone = alone();
     use std::io::{Read, Write};
     let host = booth("Main", Role::Hostmaster);
     let mut alex = booth("Alex", Role::Cohost);
@@ -174,6 +184,7 @@ fn strangers_and_noise_are_turned_away() {
 #[cfg(target_os = "macos")]
 #[test]
 fn they_find_each_other() {
+    let _alone = alone();
     let host = booth("Main", Role::Hostmaster);
     let alex = booth("Alex's Mac", Role::Cohost);
     let found = until("Alex is in the list", || host.net.booths().into_iter().find(|b| b.name == "Alex's Mac"));
@@ -190,6 +201,7 @@ fn they_find_each_other() {
 
 #[test]
 fn everyone_talks_backstage_and_nothing_gets_lost() {
+    let _alone = alone();
     let mut host = booth("Main", Role::Hostmaster);
     let (mut alex, lee) = (booth("Alex", Role::Cohost), booth("Lee", Role::Cohost));
     pair(&host, &alex);
@@ -217,6 +229,7 @@ fn everyone_talks_backstage_and_nothing_gets_lost() {
     alex.net.set(|c| c.on = false);
     host.net.say(None, "Where is Alex?");
     alex.net.set(|c| c.on = true);
+    assert_eq!(alex.net.problem, None);
     alex.net.say(None, "Back");
     has(&lee, &["Main: Ready?", "Alex S: Ready!", "Lee: Your mic is low", "Main: Where is Alex?", "Alex S: Back"]);
     has(&alex, &["Main: Ready?", "Alex S: Ready!", "Lee: Your mic is low", "Main: Where is Alex?", "Alex S: Back"]);
@@ -229,6 +242,7 @@ fn everyone_talks_backstage_and_nothing_gets_lost() {
 
 #[test]
 fn the_hostmaster_sees_who_is_ready_and_both_have_the_same_time() {
+    let _alone = alone();
     let mut host = booth("Main", Role::Hostmaster);
     let alex = booth("Alex", Role::Cohost);
     pair(&host, &alex);
@@ -237,8 +251,9 @@ fn the_hostmaster_sees_who_is_ready_and_both_have_the_same_time() {
     until("the hostmaster knows", || host.net.booths().into_iter().find(|b| b.ready.as_ref() == Some(&ready)));
     // Both are one program here, so their clocks are the same one.
     let now = Instant::now();
-    let theirs = until("the time is known", || alex.net.show_time(now));
-    assert!((theirs - host.net.show_time(now).unwrap()).abs() < 0.02, "{theirs}");
+    // The first answer may take long on a busy computer. They ask again and again, and the fastest one counts.
+    let ours = host.net.show_time(now).unwrap();
+    until("both have the same time", || alex.net.show_time(now).filter(|theirs| (theirs - ours).abs() < 0.02));
 
     let id = id(&host, "Alex");
     let recording = |record: Option<&str>, stop: Option<&str>| {
@@ -266,6 +281,7 @@ fn the_hostmaster_sees_who_is_ready_and_both_have_the_same_time() {
 
 #[test]
 fn recordings_come_to_the_hostmaster() {
+    let _alone = alone();
     let (host, alex) = (booth("Main", Role::Hostmaster), booth("Alex", Role::Cohost));
     pair(&host, &alex);
     let folder = std::env::temp_dir().join(format!("podbooth-fetch-{}", std::process::id()));

@@ -6,6 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+/// Whom messages are from and to when an AI sits with the hostmaster. No key of a PodBooth looks like this.
+pub const AI: &str = "ai";
 /// Letters in a message.
 pub const LONGEST: usize = 1000;
 /// Messages that are kept, until PodBooth is closed.

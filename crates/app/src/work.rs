@@ -64,6 +64,18 @@ pub fn check_updates() -> Job<anyhow::Result<crate::updates::Release>> {
     Job::start(|_| crate::updates::ask())
 }
 
+pub fn models(address: String) -> Job<anyhow::Result<Vec<String>>> {
+    Job::start(move |_| podbooth_ai::models(&address))
+}
+
+pub fn load_model(address: String, model: String) -> Job<anyhow::Result<String>> {
+    Job::start(move |_| podbooth_ai::load(&address, &model))
+}
+
+pub fn ask_model(address: String, model: String, lines: Vec<podbooth_ai::Line>) -> Job<anyhow::Result<String>> {
+    Job::start(move |_| podbooth_ai::ask(&address, &model, &lines))
+}
+
 pub fn outputs() -> Job<anyhow::Result<Vec<podbooth_audio::Output>>> {
     Job::start(|_| podbooth_audio::outputs())
 }
@@ -103,7 +115,7 @@ pub fn finish(show: Show, episode: Episode, take: Take) -> Job<anyhow::Result<Fi
             show: show.info.title.clone(),
             number: episode.info.number,
             year: jiff::ZonedDateTime::now().year(),
-            notes: episode.info.notes.clone(),
+            notes: episode.info.public_notes(),
             cover: if cover.is_empty() { Vec::new() } else { crate::cover::embedded(&show.folder, cover)? },
             chapters: chapters(&take, &sound),
         };

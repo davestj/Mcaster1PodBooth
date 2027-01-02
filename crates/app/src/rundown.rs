@@ -281,6 +281,11 @@ impl State {
         ui.separator();
     }
 
+    /// Place of the segment that is on.
+    pub fn segment_now(&self) -> Option<usize> {
+        self.live().map(|(live, _)| live.at)
+    }
+
     pub fn rundown_runs(&self) -> bool {
         self.rundown.live.is_some()
     }

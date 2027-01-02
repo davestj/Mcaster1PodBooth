@@ -488,6 +488,7 @@ fn episodes(ui: &mut Ui, state: &mut State) {
         ui.separator();
         let changed = field(ui, "Title", "", &mut episode.info.title).changed()
             | parts::lines(ui, "Notes for listeners", 5, &mut episode.info.notes).changed()
+            | told(ui, &mut episode.info)
             | scripts(ui, &state.settings.prompter.people, &mut episode.info)
             | crate::rundown::segments(ui, &state.settings.prompter.people, &mut episode.info, runs);
         if changed {
@@ -497,6 +498,22 @@ fn episodes(ui: &mut Ui, state: &mut State) {
             state.room = Room::Record;
         }
     });
+}
+
+/// What listeners read below the notes when an AI helped.
+fn told(ui: &mut Ui, info: &mut podbooth_core::EpisodeInfo) -> bool {
+    let Some(line) = info.about_ai() else { return false };
+    ui.horizontal_wrapped(|ui| {
+        dim(ui, format!("Listeners also read: {line}"));
+        let wrong = ui
+            .button("That's not so")
+            .on_hover_text("For example after a test. Directories want to know when AI is part of a show.");
+        if wrong.clicked() {
+            info.ai.clear();
+        }
+        wrong.clicked()
+    })
+    .inner
 }
 
 /// The script for everyone, and below it those that only one person reads.

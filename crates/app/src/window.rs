@@ -499,7 +499,7 @@ impl View {
         prefs::show(ui, &mut self.state);
         self.state.booths.compare(ui);
         let state = &mut self.state;
-        state.backstage.show(ui, &mut state.booths, &mut state.live, &mut state.prompter, &mut state.settings);
+        state.backstage.show(ui, &mut state.booths, &mut state.live, &state.cohost, &mut state.prompter, &mut state.settings);
         if let Some(cue) = self.state.booths.cue() {
             backstage::banner(ui, cue);
         }

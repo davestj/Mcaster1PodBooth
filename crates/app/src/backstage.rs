@@ -5,6 +5,7 @@ use eframe::egui::{self, Color32, ComboBox, Key, RichText, TextEdit, Ui, WidgetI
 use podbooth_net::{LONGEST_MESSAGE, Role};
 
 use crate::booths::Booths;
+use crate::cohost::{self, Cohost};
 use crate::live::{self, Live};
 use crate::parts::dim;
 use crate::prompter::{self, Prompter};
@@ -31,7 +32,15 @@ impl Backstage {
         messages.iter().filter(|m| m.number > self.seen && m.from != me).count()
     }
 
-    pub fn show(&mut self, ui: &mut Ui, booths: &mut Booths, live: &mut Live, prompter: &mut Prompter, settings: &mut Settings) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        booths: &mut Booths,
+        live: &mut Live,
+        cohost: &Cohost,
+        prompter: &mut Prompter,
+        settings: &mut Settings,
+    ) {
         if booths.net.port().is_none() {
             self.open = false;
         }
@@ -58,12 +67,12 @@ impl Backstage {
                     }
                 });
                 ui.separator();
-                self.chat(ui, booths);
+                self.chat(ui, booths, cohost);
             });
         self.open = open;
     }
 
-    fn chat(&mut self, ui: &mut Ui, booths: &Booths) {
+    fn chat(&mut self, ui: &mut Ui, booths: &Booths, cohost: &Cohost) {
         let (messages, drafts, me) = booths.net.chat();
         let people = booths.net.people();
         let name = |id: &str| people.iter().find(|p| p.id == id).map_or("somebody who left", |p| p.name.as_str());
@@ -97,6 +106,7 @@ impl Backstage {
             for d in &drafts {
                 line(ui, "You", DIM, "not sent yet", &d.text, DIM);
             }
+            cohost::writes(ui, cohost, &people);
         });
         if self.to.as_ref().is_some_and(|to| people.iter().all(|p| p.id != *to)) {
             self.to = None;

@@ -63,7 +63,7 @@ pub fn feed(show: &ShowInfo, episodes: &[Episode], server: &Server) -> String {
         let info = &episode.info;
         let Some(done) = &info.published else { continue };
         let _ = writeln!(out, "  <item>\n    <title>{}</title>", text(&info.title));
-        let _ = writeln!(out, "    <description>{}</description>", text(&or(&info.notes, &info.title)));
+        let _ = writeln!(out, "    <description>{}</description>", text(&or(&info.public_notes(), &info.title)));
         let _ = writeln!(out, "    <guid isPermaLink=\"false\">{}</guid>", text(&info.id));
         let _ = writeln!(out, "    <pubDate>{}</pubDate>", done.date.strftime("%a, %d %b %Y %H:%M:%S %z"));
         let url = text(&server.public(&done.file));

@@ -57,6 +57,8 @@ Standalone podcast studio in Rust. Read `docs/REQUIREMENTS.md`, `docs/DESIGN.md`
   devices: that device gives back 14 % of what is played on it. Two windows: `voice = true` in both `net.toml`, and always
   `--output "Loopback Audio"`, or it comes out of Dave's loudspeakers.
 - `--example speakers -- "Loopback Audio" voice.f32` in `crates/voice` measures how much of a voice comes back with and without echo removal.
+- `crates/ai` talks to Ollama. `cargo run -p podbooth-ai --example ask -- cohost-morgan "A question"` asks a real model. Tests use a
+  stand-in on 127.0.0.1. Anything that goes to listeners because of the AI passes `EpisodeInfo::public_notes`.
 - `crates/web` is the web server. The admin area answers only on this computer, never through nginx or under another name. Pages have no
   scripts. Tests listen on 127.0.0.1 only: the firewall of macOS holds back a freshly built program on any other address.
 - `PUBLISH=folder cargo test --release -p podbooth-app publish_it -- --ignored --nocapture` does what the Publish button does, with
