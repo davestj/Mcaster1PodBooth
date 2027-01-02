@@ -6,6 +6,7 @@ mod chat;
 mod clock;
 mod find;
 mod key;
+mod store;
 mod talk;
 mod voice;
 mod wire;
@@ -22,9 +23,9 @@ use tokio::sync::watch;
 
 use chat::Chat;
 pub use chat::{AI, Draft, LONGEST as LONGEST_MESSAGE, Member, Message};
+use store::Store;
 pub use voice::{Packet, Voices};
 
-const FILE: &str = "net.toml";
 /// Letters in the name of a booth.
 pub const LONGEST: usize = 40;
 
@@ -263,7 +264,7 @@ struct Ask {
 type Wake = Box<dyn Fn() + Send + Sync>;
 
 struct Inner {
-    folder: PathBuf,
+    store: Store,
     me: String,
     config: Arc<Mutex<Config>>,
     found: Mutex<BTreeMap<String, Found>>,
@@ -301,13 +302,12 @@ fn tidy(name: &str) -> String {
     name.trim().chars().filter(|c| !c.is_control()).take(LONGEST).collect()
 }
 
-fn save(folder: &Path, config: &Mutex<Config>, change: impl FnOnce(&mut Config)) -> Result<()> {
+fn save(store: &Store, config: &Mutex<Config>, change: impl FnOnce(&mut Config)) -> Result<()> {
     let mut config = lock(config);
     let mut new = config.clone();
     change(&mut new);
     if new != *config {
-        std::fs::create_dir_all(folder).with_context(|| format!("making {}", folder.display()))?;
-        podbooth_core::save(&folder.join(FILE), &new)?;
+        store.save(&new)?;
         *config = new;
     }
     Ok(())
@@ -319,7 +319,7 @@ impl Inner {
     }
 
     fn change(&self, change: impl FnOnce(&mut Config)) -> Result<()> {
-        save(&self.folder, &self.config, change)
+        save(&self.store, &self.config, change)
     }
 
     /// As the hostmaster: everyone in the show, by the name of who sits there.
@@ -374,7 +374,7 @@ pub type Shelf = BTreeMap<(String, String), PathBuf>;
 
 /// PodCasterNet as the window uses it.
 pub struct Net {
-    folder: PathBuf,
+    store: Store,
     config: Arc<Mutex<Config>>,
     /// Outlives a change of the settings.
     chat: Arc<Mutex<Chat>>,
@@ -388,16 +388,19 @@ pub struct Net {
 impl Net {
     /// Goes on if it was on last time.
     pub fn new(folder: &Path, here: bool) -> Self {
-        let file = folder.join(FILE);
-        let (config, problem) = match file.exists().then(|| podbooth_core::load::<Config>(&file)) {
-            Some(Ok(config)) => (config, None),
-            Some(Err(e)) => (Config::default(), Some(format!("{e:#}"))),
-            None => (Config::default(), None),
+        Self::with(folder, None, here)
+    }
+
+    /// With a folder for the settings of a hostmaster, which belong to the whole computer.
+    pub fn with(folder: &Path, shared: Option<&Path>, here: bool) -> Self {
+        let store = Store::new(folder, shared);
+        let (config, problem) = match store.load() {
+            Ok(config) => (config, None),
+            Err(e) => (Config::default(), Some(format!("{e:#}"))),
         };
         let (on, here) = (config.on, here || config.here);
         let config = Arc::new(Mutex::new(config));
-        let mut net =
-            Self { folder: folder.to_owned(), config, chat: Arc::default(), wake: Arc::default(), here, running: None, problem };
+        let mut net = Self { store, config, chat: Arc::default(), wake: Arc::default(), here, running: None, problem };
         if on {
             net.restart();
         }
@@ -419,7 +422,7 @@ impl Net {
 
     /// Saves, and starts again with what is new.
     pub fn set(&mut self, change: impl FnOnce(&mut Config)) {
-        let changed = save(&self.folder, &self.config, |c| {
+        let changed = save(&self.store, &self.config, |c| {
             change(c);
             c.name = tidy(&c.name);
             if c.name.is_empty() {
@@ -444,14 +447,14 @@ impl Net {
     }
 
     fn start(&self) -> Result<Running> {
-        std::fs::create_dir_all(&self.folder).with_context(|| format!("making {}", self.folder.display()))?;
-        let key = key::Key::load(&self.folder)?;
+        std::fs::create_dir_all(&self.store.own).with_context(|| format!("making {}", self.store.own.display()))?;
+        let key = key::Key::load(&self.store.own)?;
         let listener = podbooth_web::open(self.config().port, !self.here)?;
         listener.set_nonblocking(true)?;
         let at = listener.local_addr()?;
         let port = at.port();
         let inner = Arc::new(Inner {
-            folder: self.folder.clone(),
+            store: self.store.clone(),
             me: key.id.clone(),
             config: self.config.clone(),
             found: Mutex::default(),
@@ -574,7 +577,7 @@ impl Net {
     fn pair(&self, addresses: Vec<SocketAddr>, id: Option<String>) {
         if let Some(running) = &self.running
             && let Some(runtime) = &running.runtime
-            && let Ok(key) = key::Key::load(&self.folder)
+            && let Ok(key) = key::Key::load(&self.store.own)
         {
             runtime.spawn(talk::Talk::new(running.inner.clone(), &key).pair(addresses, id));
         }
@@ -630,7 +633,7 @@ impl Net {
     /// As the hostmaster: fetches a file, going on where it ended last time. One at a time; [`Net::fetched`] tells how far it is.
     pub fn fetch(&self, booth: &str, offer: &Offer, to: PathBuf) {
         let Some(running) = &self.running else { return };
-        let (Some(runtime), Ok(key)) = (&running.runtime, key::Key::load(&self.folder)) else { return };
+        let (Some(runtime), Ok(key)) = (&running.runtime, key::Key::load(&self.store.own)) else { return };
         let number = {
             let mut fetch = lock(&running.inner.fetch);
             *fetch = Fetch { number: fetch.number + 1, size: offer.size, ..Fetch::default() };
@@ -657,14 +660,14 @@ impl Net {
 
     /// Whether the hostmaster may start our recording. Without starting the network again.
     pub fn allow(&mut self, allowed: bool) {
-        if let Err(e) = save(&self.folder, &self.config, |c| c.allowed = allowed) {
+        if let Err(e) = save(&self.store, &self.config, |c| c.allowed = allowed) {
             self.problem = Some(format!("{e:#}"));
         }
     }
 
     /// Whether we talk with the others. Without starting the network again.
     pub fn set_voice(&mut self, on: bool) {
-        if let Err(e) = save(&self.folder, &self.config, |c| c.voice = on) {
+        if let Err(e) = save(&self.store, &self.config, |c| c.voice = on) {
             self.problem = Some(format!("{e:#}"));
         }
         if let Some(inner) = self.inner() {

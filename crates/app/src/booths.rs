@@ -38,9 +38,9 @@ pub fn state(link: &Link) -> (String, egui::Color32) {
 }
 
 impl Booths {
-    pub fn new(folder: &Path) -> Self {
+    pub fn new(folder: &Path, shared: Option<&Path>) -> Self {
         // Tests stay inside this computer.
-        let net = Net::new(folder, cfg!(test));
+        let net = Net::with(folder, shared, cfg!(test));
         let config = net.config();
         let port = if config.port == 0 { String::new() } else { config.port.to_string() };
         Self { net, name: config.name, port, address: String::new(), wrong: None, guest: None, cue: Default::default() }

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Settings of users stay. Only an empty folder goes.
+set -e
+if [ "$1" = purge ] && [ -d /etc/Mcaster1PodBooth ]; then
+    rmdir --ignore-fail-on-non-empty /etc/Mcaster1PodBooth
+fi
+exit 0

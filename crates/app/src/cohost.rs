@@ -289,7 +289,7 @@ pub fn controls(ui: &mut Ui, state: &mut State) {
     let ai = &mut state.settings.ai;
     let about = "It is shown with (AI) behind its name, and listeners read in the notes when it helped while you recorded.";
     ui.add_enabled_ui(!ai.model.is_empty() || ai.on, |ui| ui.checkbox(&mut ai.on, "AI co-host in the show").on_hover_text(about));
-    let id = ui.id().with("address");
+    let id = ui.scope_id().with("address");
     let mut typed = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| ai.address.clone());
     let field = parts::field(ui, "Computer with Ollama", "This one", &mut typed);
     if field.lost_focus() {

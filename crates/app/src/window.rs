@@ -12,6 +12,7 @@ use crate::backstage;
 use crate::icons::{self, Icon, Icons};
 use crate::live::Held;
 use crate::parts::{self, within};
+use crate::place;
 use crate::prefs;
 use crate::prompter;
 use crate::rooms;
@@ -25,20 +26,12 @@ const SETTLED: u32 = 40;
 
 type Failure = Arc<Mutex<Option<String>>>;
 
-fn folder() -> Result<PathBuf, String> {
-    if let Some(folder) = std::env::var_os("MC1PODBOOTH_DIR") {
-        return Ok(folder.into());
-    }
-    let dirs = directories::UserDirs::new().ok_or("there is no home folder")?;
-    let music = dirs.audio_dir().map_or_else(|| dirs.home_dir().join("Music"), Into::into);
-    Ok(music.join("Mcaster1PodBooth"))
-}
-
 pub fn run(options: Options) -> Result<(), String> {
     let picture = image::load_from_memory(include_bytes!("../assets/app.png")).map_err(|e| e.to_string())?.into_rgba8();
     let icon = egui::IconData { width: picture.width(), height: picture.height(), rgba: picture.into_raw() };
-    let folder = folder()?;
-    let _lock = podbooth_core::lock(&folder).map_err(|e| format!("{e:#}"))?;
+    let mut place = place::find().map_err(|e| format!("{e:#}"))?;
+    let (folder, shows, note) = (place.settings.clone(), place.shows.clone(), place.note.take());
+    let shared = place.shared.clone();
     let native = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         multisampling: SAMPLES,
@@ -61,7 +54,10 @@ pub fn run(options: Options) -> Result<(), String> {
         Box::new(move |cc| {
             let gpu = cc.wgpu_render_state.as_ref().ok_or("there is no graphics device")?;
             podbooth_scene::install(gpu, SAMPLES.into());
-            let mut state = State::new(folder);
+            let mut state = State::at(folder, shows, shared.as_deref());
+            if let Some(note) = note {
+                state.tell(note, false);
+            }
             state.room = options.room.unwrap_or_default();
             (state.forced_input, state.forced_output) = (options.input, options.output);
             state.record_for = options.record;

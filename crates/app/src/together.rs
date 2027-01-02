@@ -284,7 +284,7 @@ impl State {
                 ready.device = format.device.clone();
                 let channels: usize = picked.iter().map(|(_, inputs)| inputs.len()).sum();
                 let second = u64::from(format.rate) * 3 * channels.max(1) as u64;
-                ready.hours = self.cameras.free(&self.folder.clone()).map(|free| (free / second / 3600).min(99) as u32);
+                ready.hours = self.cameras.free(&self.library()).map(|free| (free / second / 3600).min(99) as u32);
             }
             ready.problem = match &self.recorder {
                 _ if self.together.trouble.is_some() => self.together.trouble.clone(),

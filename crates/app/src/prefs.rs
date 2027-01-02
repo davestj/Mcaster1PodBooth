@@ -7,6 +7,7 @@ use podbooth_audio::{Device, Output};
 use crate::cohost;
 use crate::live;
 use crate::parts::{self, dim};
+use crate::place;
 use crate::state::State;
 use crate::theme::{self, GREEN, RED_TEXT};
 use crate::updates::{self, Release};
@@ -328,7 +329,10 @@ fn files(ui: &mut Ui, state: &mut State) {
             if ui.button("Choose another folder").on_hover_text(about).clicked()
                 && let Some(folder) = rfd::FileDialog::new().set_directory(state.library()).pick_folder()
             {
-                state.choose_library(Some(folder));
+                // Before anything is recorded, not after.
+                if state.attempt(place::try_folder(&folder)).is_some() {
+                    state.choose_library(Some(folder));
+                }
             }
             if state.settings.library.is_some() && ui.button("Back to the usual folder").clicked() {
                 state.choose_library(None);

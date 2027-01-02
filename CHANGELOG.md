@@ -1,5 +1,20 @@
 # What's new in Mcaster1PodBooth
 
+## 0.2.12-alpha - 2027-01-01
+
+- PodBooth opens on a Windows computer that protects its folders against ransomware ("Controlled folder access"). Windows keeps programs
+  it doesn't know out of the music folder, and PodBooth ended there without a word.
+- Shows are not in the music folder any more. New places, made by the installers and by PodBooth if they are missing:
+  - Windows: `Shows` and `Settings` in `C:\Program Files\Mcaster1PodBooth`.
+  - macOS and Linux: shows in `~/PodcastShows/Mcaster1PodBooth`, and the settings of each user in `~/etc/Mcaster1PodBooth`.
+  - macOS and Linux: the PodCasterNet settings of a hostmaster in `/etc/Mcaster1PodBooth`, for the whole computer.
+- Preferences, Files still lets you choose any other folder for your shows, and now tells at once if PodBooth can't write there.
+- Shows from older versions move there when PodBooth opens for the first time, all at once. If they can't, as when an older PodBooth is
+  still open or the new place is on another disk, they stay where they are and open from there.
+- The Windows installer can allow PodBooth in folders that Windows protects, if that protection is on and you choose it. Uninstalling
+  takes it back. Without windows: `/S /ALLOW`.
+- When PodBooth can't open, for this or any other reason, a message says why. Before, one only saw it in a terminal.
+
 ## 0.2.11-alpha - 2027-01-01
 
 - AI co-host: a model in Ollama, on this computer or another one, sits in your show. Choose it in Preferences, AI co-host, where the

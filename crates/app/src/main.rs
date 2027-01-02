@@ -12,6 +12,7 @@ mod icons;
 mod label;
 mod live;
 mod parts;
+mod place;
 mod prefs;
 mod prompter;
 mod rooms;
@@ -29,6 +30,7 @@ mod window;
 mod wizard;
 mod work;
 
+use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -53,7 +55,7 @@ Mcaster1PodBooth
   --check-updates          tell whether there is a newer version
   --version
 
-Shows are in the folder that MC1PODBOOTH_DIR names, or in Mcaster1PodBooth in your music folder.";
+MC1PODBOOTH_DIR names a folder for everything. Without it, shows are in PodcastShows/Mcaster1PodBooth in your home folder, on Windows in\nShows beside the program, unless another folder was chosen in Preferences.";
 
 #[derive(Debug, Default)]
 pub struct Options {
@@ -131,6 +133,11 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("{message}");
+            // Started with a click, nobody would see that.
+            if std::env::args_os().len() < 2 && !std::io::stderr().is_terminal() {
+                let dialog = rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error);
+                dialog.set_title("Mcaster1PodBooth can't open").set_description(&message).show();
+            }
             ExitCode::FAILURE
         }
     }

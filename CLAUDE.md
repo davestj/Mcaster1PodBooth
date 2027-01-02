@@ -24,6 +24,10 @@ Standalone podcast studio in Rust. Read `docs/REQUIREMENTS.md`, `docs/DESIGN.md`
 - No long tests and no builds with large files on Dave's Mac (Dave, 2027-01-01). Copy the tree to `mc1desktop`, folder
   `~/podbooth-build/source`, and run clippy and tests there, with `nice`. `podbooth-camera` has code that only the Mac uses, so leave it
   out of clippy on Linux. On the Mac only the installers, and delete `target` afterwards.
+- `crates/app/src/place.rs` says where settings and shows are (Dave, 2027-01-01): never in music, documents or app data folders. macOS
+  and Linux: shows in `~/PodcastShows/Mcaster1PodBooth`, settings in `~/etc/Mcaster1PodBooth`, those of a hostmaster in
+  `/etc/Mcaster1PodBooth` (`crates/net/src/store.rs`). Windows: `Shows` and `Settings` beside the program. The installers make these places, the app makes what is missing. On Windows only `Shows` and `Settings` beside the program can be written
+  by users, never the folder with the program.
 - `crates/app/src/prefs.rs` is Preferences: what belongs to PodBooth itself. `--preferences sound` opens a page for a picture.
 
 - `crates/app/src/state.rs` is everything the window shows and does, without drawing. `rooms.rs` draws the four rooms.

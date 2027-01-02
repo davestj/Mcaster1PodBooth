@@ -2,7 +2,7 @@
 //! Everything the window shows, and what its buttons do. Knows nothing about drawing.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -171,7 +171,10 @@ impl Level {
 }
 
 pub struct State {
+    /// Of the settings.
     pub folder: PathBuf,
+    /// Of the shows, if no other was chosen.
+    usual: PathBuf,
     pub settings: Settings,
     saved: Settings,
     pub room: Room,
@@ -284,7 +287,14 @@ const CLOSEST: f64 = 0.5;
 const SERVER: &str = "server.toml";
 
 impl State {
+    #[cfg(test)]
     pub fn new(folder: PathBuf) -> Self {
+        let shows = folder.join("Shows");
+        Self::at(folder, shows, None)
+    }
+
+    /// With the settings in `folder`, and the shows in `usual` unless the settings name another place.
+    pub fn at(folder: PathBuf, usual: PathBuf, shared: Option<&Path>) -> Self {
         let mut problem = None;
         let file = folder.join("settings.toml");
         let mut settings: Settings = if file.exists() {
@@ -325,7 +335,7 @@ impl State {
             wizard: None,
             prefs: Prefs::default(),
             studio: Studio::new(&folder),
-            booths: Booths::new(&folder),
+            booths: Booths::new(&folder, shared),
             backstage: Backstage::default(),
             cohost: Cohost::default(),
             live: Live::default(),
@@ -360,6 +370,7 @@ impl State {
             question: None,
             public: None,
             folder,
+            usual,
         };
         if let Some(problem) =
             problem.or_else(|| state.studio.problem().map(str::to_owned)).or_else(|| state.booths.net.problem.clone())
@@ -391,7 +402,7 @@ impl State {
     }
 
     pub fn library(&self) -> PathBuf {
-        self.settings.library.clone().unwrap_or_else(|| self.folder.join("Shows"))
+        self.settings.library.clone().unwrap_or_else(|| self.usual.clone())
     }
 
     /// Goes on in another folder, `None` for the usual one. Moves and deletes nothing.
@@ -592,7 +603,7 @@ impl State {
         if self.settings != self.saved {
             self.saved = self.settings.clone();
             let result = std::fs::create_dir_all(&self.folder)
-                .context("creating the folder for shows")
+                .context("creating the folder for the settings")
                 .and_then(|()| save(&self.folder.join("settings.toml"), &self.settings));
             self.attempt(result);
         }

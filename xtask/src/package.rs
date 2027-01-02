@@ -150,7 +150,9 @@ pub fn mac() -> Result<()> {
     fs::copy(root().join("LICENSE"), inner.join("License.txt"))?;
     let id = format!("{ID}.pkg");
     run(Command::new("pkgbuild")
-        .args(["--quiet", "--install-location", "/Applications", "--identifier", &id, "--version", number(), "--root"])
+        .args(["--quiet", "--install-location", "/Applications", "--identifier", &id, "--version", number(), "--scripts"])
+        .arg(root().join("packaging/macos/scripts"))
+        .arg("--root")
         .arg(&folder)
         .arg("--component-plist")
         .arg(&parts)
@@ -416,6 +418,8 @@ pub fn deb() -> Result<()> {
         ),
     )?;
     println!("{}", fs::read_to_string(&control)?);
+    put("packaging/linux/postinst", "DEBIAN/postinst".into(), "755")?;
+    put("packaging/linux/postrm", "DEBIAN/postrm".into(), "755")?;
     run(Command::new("chmod").args(["-R", "u=rwX,go=rX"]).arg(&files))?;
     for old in fs::read_dir(dist()?)?.flatten().filter(|f| f.path().extension().is_some_and(|e| e == "deb")) {
         fs::remove_file(old.path())?;

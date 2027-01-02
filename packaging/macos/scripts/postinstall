@@ -1,0 +1,13 @@
+#!/bin/sh
+# Makes the folder for the settings of a hostmaster, and those of whoever sits at this Mac.
+set -e
+settings="$3/private/etc/Mcaster1PodBooth"
+mkdir -p "$settings"
+# As in /tmp: every user here can be the hostmaster, and nobody can change what somebody else put there.
+chown root:wheel "$settings"
+chmod 1777 "$settings"
+user=$(stat -f %Su /dev/console)
+if [ -n "$user" ] && [ "$user" != root ] && [ "$user" != loginwindow ]; then
+    sudo -u "$user" -H sh -c 'mkdir -p "$HOME/PodcastShows/Mcaster1PodBooth" "$HOME/etc" && mkdir -p -m 700 "$HOME/etc/Mcaster1PodBooth"' || true
+fi
+exit 0

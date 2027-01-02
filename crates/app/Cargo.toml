@@ -34,6 +34,7 @@ qrcode = { version = "0.15", default-features = false, features = ["std"] }
 rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+toml.workspace = true
 winit = { version = "0.30", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
