@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use eframe::egui::{self, Id, Modal, RichText, Ui};
+use eframe::egui::{self, RichText, Ui};
 use podbooth_web::{Info, PORTS, Running, SHORTEST, Shared, own_address};
 
 use crate::parts;
@@ -16,7 +16,6 @@ pub struct Studio {
     problem: Option<String>,
     password: String,
     told: Info,
-    pub open: bool,
 }
 
 impl Studio {
@@ -26,7 +25,7 @@ impl Studio {
             Ok(shared) => (shared, None),
             Err(e) => (Shared::new(folder, podbooth_web::Config::default()), Some(format!("{e:#}"))),
         };
-        let mut studio = Self { shared, running: None, problem, password: String::new(), told: Info::default(), open: false };
+        let mut studio = Self { shared, running: None, problem, password: String::new(), told: Info::default() };
         if studio.shared.config().on {
             studio.start();
         }
@@ -66,29 +65,7 @@ impl Studio {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui) {
-        if !self.open {
-            return;
-        }
-        let modal = Modal::new(Id::unique("studio")).show(ui.ctx(), |ui| {
-            ui.set_width(380.0);
-            parts::heading(ui, "Web server");
-            parts::dim(
-                ui,
-                "PodBooth is a website of its own. Its admin area opens in the browser of this computer, and has a guide for \
-                            making your studio reachable from the internet.",
-            );
-            self.controls(ui);
-            if ui.button("Done").clicked() {
-                self.open = false;
-            }
-        });
-        if modal.should_close() {
-            self.open = false;
-        }
-    }
-
-    fn controls(&mut self, ui: &mut Ui) {
+    pub fn controls(&mut self, ui: &mut Ui) {
         let config = self.shared.config();
         let new = config.password.is_empty();
         let hint = format!("At least {SHORTEST} characters");

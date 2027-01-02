@@ -11,6 +11,7 @@ anyhow.workspace = true
 opus-pure = "0.2.7"
 podbooth-audio = { path = "../audio" }
 podbooth-net = { path = "../net" }
+sonora = "0.3"
 
 [lints]
 workspace = true

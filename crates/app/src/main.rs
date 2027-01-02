@@ -11,6 +11,7 @@ mod icons;
 mod label;
 mod live;
 mod parts;
+mod prefs;
 mod prompter;
 mod rooms;
 mod rundown;
@@ -37,13 +38,13 @@ Mcaster1PodBooth
 
   --room plan|record|edit|publish
   --input <name>           use this sound input, only for this run
-  --output <name>          the others in the show are heard there, only for this run
+  --output <name>          everything is heard there, only for this run
   --record <seconds>       record at once, then stop
   --size <width>x<height>
   --screenshot <file.png>  save a picture of the window and quit
   --prompter <screen>      show the teleprompter there, in a \"window\", or on the \"web\"; --screenshot is then a picture of it, unless --room is given
   --wizard yes|web           begin with connecting a screen for the teleprompter
-  --booths yes             begin with PodCasterNet
+  --preferences <page>     begin with that page, such as sound
   --backstage yes          begin with the chat
   --rehearse yes           begin with the clock of the rundown
   --cue <words>            show them on every teleprompter
@@ -63,7 +64,7 @@ pub struct Options {
     pub screenshot: Option<PathBuf>,
     pub prompter: Option<String>,
     pub wizard: Option<String>,
-    pub booths: bool,
+    pub preferences: Option<prefs::Page>,
     pub backstage: bool,
     pub cue: Option<String>,
     pub rehearse: bool,
@@ -105,7 +106,7 @@ fn options() -> Result<Option<Options>, String> {
                 let (w, h) = value.split_once('x').ok_or_else(wrong)?;
                 options.size = Some([w.parse().map_err(|_| wrong())?, h.parse().map_err(|_| wrong())?]);
             }
-            "--booths" => options.booths = value == "yes",
+            "--preferences" => options.preferences = Some(prefs::Page::from_option(&value).ok_or_else(wrong)?),
             "--backstage" => options.backstage = value == "yes",
             "--rehearse" => options.rehearse = value == "yes",
             "--cue" => options.cue = Some(value),

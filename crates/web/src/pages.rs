@@ -57,7 +57,7 @@ pub fn login(problem: Option<&str>) -> String {
     let body = format!(
         "<section class=\"narrow\">{problem}<form method=\"post\" action=\"/admin/login\"><label for=\"password\">Password</label>\
          <input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required autofocus>\
-         <button>Log in</button></form><p class=\"dim\">You chose it in PodBooth, under Settings, Web server. \
+         <button>Log in</button></form><p class=\"dim\">You chose it in PodBooth, under Preferences, Web server. \
          There you can also set a new one.</p></section>"
     );
     page("Log in", "", &body)
@@ -68,7 +68,7 @@ pub fn overview(form: &str, config: &Config, info: &Info) -> String {
     let state = if info.recording { "<span class=\"air\">Recording</span>" } else { "Ready" };
     let network = match own_address().filter(|_| config.network) {
         Some(here) => format!("https://{here}:{}", config.port),
-        None => "Off. Switch it on in PodBooth, under Settings, Web server".to_owned(),
+        None => "Off. Switch it on in PodBooth, under Preferences, Web server".to_owned(),
     };
     let public = match (config.name.as_str(), config.tested.as_str()) {
         ("", _) => "Not set up. <a href=\"/admin/public\">Go public</a>".to_owned(),
@@ -112,7 +112,7 @@ pub fn public(form: &str, config: &Config, findings: &[Finding], problem: Option
     }
     if config.elsewhere && !config.network {
         body.push_str(
-            "<p class=\"bad\" role=\"alert\">nginx can't reach PodBooth yet. In PodBooth, under Settings, Web server, switch on \
+            "<p class=\"bad\" role=\"alert\">nginx can't reach PodBooth yet. In PodBooth, under Preferences, Web server, switch on \
              \"Others in my network may connect\".</p>",
         );
     }

@@ -14,7 +14,6 @@ use crate::theme::{self, DIM, GOLD, GREEN, RED_TEXT};
 
 pub struct Booths {
     pub net: Net,
-    pub open: bool,
     /// As they are typed.
     name: String,
     port: String,
@@ -44,16 +43,7 @@ impl Booths {
         let net = Net::new(folder, cfg!(test));
         let config = net.config();
         let port = if config.port == 0 { String::new() } else { config.port.to_string() };
-        Self {
-            net,
-            open: false,
-            name: config.name,
-            port,
-            address: String::new(),
-            wrong: None,
-            guest: None,
-            cue: Default::default(),
-        }
+        Self { net, name: config.name, port, address: String::new(), wrong: None, guest: None, cue: Default::default() }
     }
 
     fn leads(&self) -> bool {
@@ -143,30 +133,7 @@ impl Booths {
         self.net.share(desks.collect());
     }
 
-    pub fn show(&mut self, ui: &mut Ui, settings: &mut prompter::Settings) {
-        self.compare(ui);
-        if !self.open {
-            return;
-        }
-        let modal = Modal::new(Id::unique("booths")).show(ui.ctx(), |ui| {
-            ui.set_width((ui.ctx().content_rect().width() - 40.0).min(460.0));
-            parts::heading(ui, "PodCasterNet");
-            dim(
-                ui,
-                "Several PodBooths do one show. The hostmaster runs it, and everyone else gets their script on their own screen.",
-            );
-            self.controls(ui, settings);
-            if ui.button("Done").clicked() {
-                self.open = false;
-            }
-        });
-        // Not while the number lies above it.
-        if modal.should_close() && self.net.pairing().is_none() {
-            self.open = false;
-        }
-    }
-
-    fn controls(&mut self, ui: &mut Ui, settings: &mut prompter::Settings) {
+    pub fn controls(&mut self, ui: &mut Ui, settings: &mut prompter::Settings) {
         let config = self.net.config();
         let mut on = config.on;
         let about =
@@ -362,7 +329,7 @@ impl Booths {
     }
 
     /// Wherever one is at the moment: somebody is waiting at the other booth.
-    fn compare(&mut self, ui: &mut Ui) {
+    pub fn compare(&mut self, ui: &mut Ui) {
         let Some(pairing) = self.net.pairing() else { return };
         Modal::new(Id::unique("pairing")).show(ui.ctx(), |ui| {
             ui.set_width(340.0);

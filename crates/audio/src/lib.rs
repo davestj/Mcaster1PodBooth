@@ -75,6 +75,27 @@ pub fn inputs() -> Result<Vec<Device>> {
     Ok(found)
 }
 
+/// Somewhere to listen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Output {
+    /// Stays the same after a restart.
+    pub id: String,
+    pub name: String,
+}
+
+/// Every device that plays sound, the system's choice first. Doesn't open any, as one may be in use.
+pub fn outputs() -> Result<Vec<Output>> {
+    check_responding()?;
+    let host = cpal::default_host();
+    let id = |d: &cpal::Device| d.id().ok().map(|i| i.to_string());
+    let default = host.default_output_device().as_ref().and_then(id);
+    let playing = host.devices()?.filter(DeviceTrait::supports_output);
+    let mut found: Vec<Output> =
+        playing.filter_map(|d| Some(Output { id: id(&d)?, name: d.description().ok()?.name().to_owned() })).collect();
+    found.sort_by_key(|d| (default.as_ref() != Some(&d.id), d.name.to_lowercase()));
+    Ok(found)
+}
+
 /// Sends the list at first and whenever it changed, until the receiver is dropped.
 pub fn watch_inputs() -> Receiver<Result<Vec<Device>>> {
     let (tx, rx) = channel();
@@ -131,7 +152,11 @@ pub(crate) fn find(query: Option<&str>, input: bool) -> Result<cpal::Device> {
             named = Some(d);
         }
     }
-    named.with_context(|| format!("the sound device \"{query}\" isn't connected"))
+    named.with_context(|| {
+        // An id means nothing to people.
+        let name = if query.contains(':') { "you chose".to_owned() } else { format!("\"{query}\"") };
+        format!("the sound device {name} isn't connected. Choose another one in Preferences, Sound")
+    })
 }
 
 /// A VU meter's movement: it averages the sound and takes 300 ms to reach a steady level.

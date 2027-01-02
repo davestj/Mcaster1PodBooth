@@ -18,6 +18,7 @@ use crate::booths::Booths;
 use crate::cameras::{self, Cameras, Choice, Eye, Filming, Sight};
 use crate::cover::Cover;
 use crate::live::Live;
+use crate::prefs::{Page, Prefs};
 use crate::prompter::{self, Prompter, Reading};
 use crate::rundown::Rundown;
 use crate::screens::{self, Screen};
@@ -82,6 +83,12 @@ impl Mic {
 pub struct Settings {
     /// Id of a device. `None` is the system's choice.
     pub input: Option<String>,
+    /// Where everything is heard. The same.
+    pub output: Option<String>,
+    /// Where the shows are, if not in the usual folder.
+    pub library: Option<PathBuf>,
+    /// Whether to ask for a new version at the start.
+    pub check_updates: bool,
     /// For every device that was used, by id.
     pub mics: BTreeMap<String, Vec<Mic>>,
     /// Folder of the last show.
@@ -94,6 +101,8 @@ pub struct Settings {
     pub hear_gain: f32,
     /// How loud the others in the show are, in dB.
     pub others_gain: f32,
+    /// Not chosen: on with loudspeakers.
+    pub remove_echo: Option<bool>,
     pub prompter: prompter::Settings,
     /// For every camera that was used, by id.
     pub cameras: BTreeMap<String, Choice>,
@@ -103,6 +112,9 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             input: None,
+            output: None,
+            library: None,
+            check_updates: false,
             mics: BTreeMap::new(),
             show: None,
             scale: 1.0,
@@ -111,6 +123,7 @@ impl Default for Settings {
             hear: false,
             hear_gain: 0.0,
             others_gain: 0.0,
+            remove_echo: None,
             prompter: prompter::Settings::default(),
             cameras: BTreeMap::new(),
         }
@@ -179,7 +192,7 @@ pub struct State {
     pub inputs: Vec<Device>,
     /// Only for this run.
     pub forced_input: Option<String>,
-    /// Where the others are heard, only for this run.
+    /// Where everything is heard, only for this run.
     pub forced_output: Option<String>,
     pub input: Option<Input>,
     monitor: Option<Monitor>,
@@ -191,6 +204,7 @@ pub struct State {
     pub record_for: Option<f64>,
     pub prompter: Prompter,
     pub wizard: Option<Wizard>,
+    pub prefs: Prefs,
     pub studio: Studio,
     pub booths: Booths,
     pub backstage: Backstage,
@@ -305,6 +319,7 @@ impl State {
             record_for: None,
             prompter: Prompter::default(),
             wizard: None,
+            prefs: Prefs::default(),
             studio: Studio::new(&folder),
             booths: Booths::new(&folder),
             backstage: Backstage::default(),
@@ -346,21 +361,66 @@ impl State {
         {
             state.tell(problem, true);
         }
-        let (shows, problems) = Show::all(&state.library());
-        state.shows = shows;
-        if let Some(problem) = problems.first() {
-            state.tell(problem.clone(), true);
-        }
-        let last = state.shows.iter().position(|s| Some(&s.folder) == state.settings.show.as_ref());
-        match last.or((!state.shows.is_empty()).then_some(0)) {
-            Some(i) => state.open_show(i),
-            None => state.new_show = Some(ShowInfo::default()),
+        state.load_shows();
+        if state.settings.check_updates {
+            state.prefs.ask(true);
         }
         state
     }
 
+    fn load_shows(&mut self) {
+        if let Some(library) = self.settings.library.as_ref().filter(|l| !l.is_dir()) {
+            let text = format!("The folder of your shows isn't there: {}. Is its disk connected?", library.display());
+            self.tell(text, true);
+        }
+        let (shows, problems) = Show::all(&self.library());
+        self.shows = shows;
+        if let Some(problem) = problems.first() {
+            self.tell(problem.clone(), true);
+        }
+        let last = self.shows.iter().position(|s| Some(&s.folder) == self.settings.show.as_ref());
+        match last.or((!self.shows.is_empty()).then_some(0)) {
+            Some(i) => self.open_show(i),
+            None => self.new_show = Some(ShowInfo::default()),
+        }
+    }
+
     pub fn library(&self) -> PathBuf {
-        self.folder.join("Shows")
+        self.settings.library.clone().unwrap_or_else(|| self.folder.join("Shows"))
+    }
+
+    /// Goes on in another folder, `None` for the usual one. Moves and deletes nothing.
+    pub fn choose_library(&mut self, library: Option<PathBuf>) {
+        if self.busy() || self.importing.is_some() || self.arrives() {
+            return self.tell("The folder can be changed when everything is done that still runs", true);
+        }
+        self.flush();
+        self.end_rundown();
+        self.silence();
+        self.player = None;
+        (self.show, self.episode, self.episodes) = (None, None, Vec::new());
+        (self.new_show, self.new_episode) = (None, None);
+        (self.cover, self.painting, self.finished, self.movie, self.public) = (None, None, None, None, None);
+        (self.server, self.secret) = (Server::default(), Secret::default());
+        self.show_take(None);
+        self.settings.library = library;
+        self.load_shows();
+    }
+
+    pub fn output(&self) -> Option<String> {
+        self.forced_output.clone().or_else(|| self.settings.output.clone())
+    }
+
+    /// Whatever is heard now goes on there.
+    pub fn choose_output(&mut self, id: Option<String>) {
+        if self.recording() {
+            return;
+        }
+        (self.settings.output, self.forced_output) = (id, None);
+        self.silence();
+        self.monitor = None;
+        self.live.change_ear();
+        self.go_to(self.at);
     }
 
     pub fn tell(&mut self, text: impl Into<String>, bad: bool) {
@@ -569,7 +629,7 @@ impl State {
             return;
         }
         let path = self.show().map(|s| s.sound(&clip.file)).unwrap_or_default();
-        if let Some(shot) = self.attempt(Shot::start(&path, clip.gain, None)) {
+        if let Some(shot) = self.attempt(Shot::start(&path, clip.gain, self.output().as_deref())) {
             let live = matches!(self.recorder, Recorder::Recording(_));
             self.shots.push(Pressed { clip, shot, cue: None, live });
         }
@@ -978,7 +1038,7 @@ impl State {
                 *all |= input.and_then(|i| 1u64.checked_shl(*i as u32)).unwrap_or(0);
             }
         }
-        let gain = self.settings.hear_gain;
+        let (gain, output) = (self.settings.hear_gain, self.output());
         let Some(input) = &self.input else { return };
         input.hear(picked);
         if let Some(monitor) = &self.monitor {
@@ -987,7 +1047,7 @@ impl State {
         if !self.quiet() {
             return;
         }
-        let begun = input.monitor(&format, gain, None);
+        let begun = input.monitor(&format, gain, output.as_deref());
         self.monitor = self.attempt(begun);
         // Not again and again.
         self.settings.hear = self.monitor.is_some();
@@ -1255,7 +1315,7 @@ impl State {
         if after_cuts(&sound.pieces, self.at) >= end - 0.05 {
             self.at = 0.0;
         }
-        self.player = self.attempt(Player::start(&sound, self.at, None));
+        self.player = self.attempt(Player::start(&sound, self.at, self.output().as_deref()));
     }
 
     pub fn go_to(&mut self, seconds: f64) {
@@ -1391,7 +1451,10 @@ impl State {
     // Every frame
 
     pub fn update(&mut self, seconds: f32) {
-        if self.room == Room::Record {
+        if let Some(news) = self.prefs.work() {
+            self.tell(news, false);
+        }
+        if self.room == Room::Record || self.prefs.page() == Some(Page::Sound) {
             let devices = self.devices.get_or_insert_with(watch_inputs);
             if let Some(list) = devices.try_iter().last() {
                 match list {
@@ -1518,6 +1581,7 @@ impl State {
             || self.importing.is_some()
             || !self.shots.is_empty()
             || self.wizard.is_some()
+            || self.prefs.waits()
             || self.arrives()
             || self.prompter.running()
             || self.live.on()

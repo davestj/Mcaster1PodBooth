@@ -51,7 +51,7 @@ impl Backstage {
                 // In a low window it scrolls, so that the chat keeps its place.
                 let most = (screen.height() - 290.0).max(130.0);
                 egui::ScrollArea::vertical().id_salt("tools").max_height(most).show(ui, |ui| {
-                    live::panel(ui, live, booths, &mut settings.others_gain);
+                    live::panel(ui, live, booths, settings);
                     if booths.net.config().role == Role::Hostmaster {
                         ui.separator();
                         cues(ui, prompter, &settings.prompter);

@@ -12,13 +12,12 @@ use crate::backstage;
 use crate::icons::{self, Icon, Icons};
 use crate::live::Held;
 use crate::parts::{self, within};
+use crate::prefs;
 use crate::prompter;
 use crate::rooms;
 use crate::state::{Room, State};
 use crate::theme::{self, DIM, EDGE, GAP, GLASS, GOLD, GREEN, RED, RED_TEXT, Size, TEXT};
-use crate::updates::{self, Release};
 use crate::wizard::Wizard;
-use crate::work::{self, Job};
 
 const SAMPLES: u16 = 4;
 /// Before a picture is taken, so that everything has settled.
@@ -66,7 +65,10 @@ pub fn run(options: Options) -> Result<(), String> {
             state.room = options.room.unwrap_or_default();
             (state.forced_input, state.forced_output) = (options.input, options.output);
             state.record_for = options.record;
-            (state.booths.open, state.backstage.open) = (options.booths, options.backstage);
+            state.backstage.open = options.backstage;
+            if let Some(page) = options.preferences {
+                state.prefs.open_at(page);
+            }
             if options.rehearse {
                 state.start_rundown();
             }
@@ -180,9 +182,6 @@ pub struct View {
     icons: Icons,
     /// Whether there is a graphics device for the booth.
     pub scene: bool,
-    settings_open: bool,
-    asking: Option<Job<anyhow::Result<Release>>>,
-    release: Option<Result<Release, String>>,
     time: f32,
     level: f32,
     recording: f32,
@@ -194,18 +193,7 @@ impl View {
         theme::apply(ctx);
         let wake = ctx.clone();
         state.booths.net.on_change(move || wake.request_repaint());
-        Ok(Self {
-            state,
-            icons: Icons::new()?,
-            scene: false,
-            settings_open: false,
-            asking: None,
-            release: None,
-            time: 0.0,
-            level: 0.0,
-            recording: 0.0,
-            dim: 0.0,
-        })
+        Ok(Self { state, icons: Icons::new()?, scene: false, time: 0.0, level: 0.0, recording: 0.0, dim: 0.0 })
     }
 
     pub fn logic(&mut self, ctx: &egui::Context) {
@@ -274,11 +262,12 @@ impl View {
     fn keys(&mut self, ctx: &egui::Context) {
         // Let go of, also when something else takes the keys.
         self.state.live.keys = Held::default();
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Comma)) && self.state.question.is_none() {
+            self.state.prefs.open();
+        }
         if ctx.egui_wants_keyboard_input()
             || self.state.question.is_some()
-            || self.settings_open
-            || self.state.studio.open
-            || self.state.booths.open
+            || self.state.prefs.is_open()
             || self.state.booths.net.pairing().is_some()
             || self.state.wizard.is_some()
         {
@@ -415,8 +404,13 @@ impl View {
                     self.tabs(ui, vec2(96.0, theme::BAR - 10.0), false);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if parts::icon_button(ui, Icon::Settings, icons::SMALL, "Settings", true).clicked() {
-                        self.settings_open = true;
+                    let about = if cfg!(target_os = "macos") { "Cmd and comma" } else { "Ctrl and comma" };
+                    let button = match size {
+                        Size::Compact => parts::icon_button(ui, Icon::Settings, icons::SMALL, "Preferences", true),
+                        _ => ui.button("Preferences"),
+                    };
+                    if button.on_hover_text(about).clicked() {
+                        self.state.prefs.open();
                     }
                     if self.state.booths.net.port().is_some() {
                         let new = self.state.backstage.unread(&self.state.booths);
@@ -502,73 +496,12 @@ impl View {
                 self.state.question = None;
             }
         }
-        if let Some(done) = self.asking.as_ref().and_then(Job::poll) {
-            (self.asking, self.release) = (None, Some(done.and_then(|r| r.map_err(|e| format!("{e:#}")))));
-        }
-        self.state.studio.show(ui);
-        self.state.booths.show(ui, &mut self.state.settings.prompter);
+        prefs::show(ui, &mut self.state);
+        self.state.booths.compare(ui);
         let state = &mut self.state;
         state.backstage.show(ui, &mut state.booths, &mut state.live, &mut state.prompter, &mut state.settings);
         if let Some(cue) = self.state.booths.cue() {
             backstage::banner(ui, cue);
-        }
-        if self.settings_open {
-            let modal = Modal::new(Id::unique("settings")).show(ui.ctx(), |ui| {
-                ui.set_width(340.0);
-                parts::heading(ui, "Settings");
-                let settings = &mut self.state.settings;
-                ui.horizontal(|ui| {
-                    ui.label("Size of everything");
-                    for percent in [80, 100, 125, 150, 200] {
-                        let scale = percent as f32 / 100.0;
-                        if ui.selectable_label((settings.scale - scale).abs() < 0.01, format!("{percent}%")).clicked() {
-                            settings.scale = scale;
-                        }
-                    }
-                });
-                ui.checkbox(&mut settings.still, "Reduce motion");
-                ui.checkbox(&mut settings.plain, "Plain background");
-                ui.horizontal(|ui| {
-                    if ui.button("PodCasterNet").on_hover_text("Do a show with other PodBooths").clicked() {
-                        (self.settings_open, self.state.booths.open) = (false, true);
-                    }
-                    if ui.button("Web server").clicked() {
-                        (self.settings_open, self.state.studio.open) = (false, true);
-                    }
-                });
-                ui.add_space(4.0);
-                parts::dim(ui, format!("Shows are in {}", self.state.folder.display()));
-                ui.horizontal(|ui| {
-                    parts::dim(ui, format!("Version {}", updates::VERSION));
-                    if self.asking.is_some() {
-                        ui.spinner();
-                    } else if ui
-                        .button("Check for updates")
-                        .on_hover_text("Asks mcaster1.com. Nothing about you is sent.")
-                        .clicked()
-                    {
-                        (self.asking, self.release) = (Some(work::check_updates()), None);
-                    }
-                });
-                match &self.release {
-                    Some(Ok(r)) if r.newer => {
-                        ui.label(RichText::new(format!("Version {} of {} is there", r.version, r.date)).color(GREEN));
-                        ui.label(&r.notes);
-                        if ui.button("Open its page").clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(updates::PAGE));
-                        }
-                    }
-                    Some(Ok(_)) => drop(ui.label("You have the newest version.")),
-                    Some(Err(why)) => drop(ui.label(RichText::new(why).color(RED_TEXT))),
-                    None => {}
-                }
-                if ui.button("Close").clicked() {
-                    self.settings_open = false;
-                }
-            });
-            if modal.should_close() {
-                self.settings_open = false;
-            }
         }
     }
 }

@@ -54,7 +54,9 @@ come over the TLS connection, one for each direction, new each time. The hostmas
 the co-host answers where it came from, so only the co-host's firewall has to let PodBooth in, as before. Each packet also holds the
 piece before, so a single loss is made good. The receiver waits longer after it ran dry, and comes closer to the present again in a
 pause. Talkback, coughs and muting are noted as `Voice::hushed` in seconds of the take; a co-host's come along in `Offer::hushed`.
-Still missing: echo cancellation, for people with loudspeakers.
+Somebody with loudspeakers has their echo removed (`sonora`, WebRTC's canceller in Rust) before the voice leaves their booth. Measured
+through a real device: 20 dB less within two seconds, then up to 55 dB. While both talk at once the near voice loses 2 to 4 dB. The
+recording is not touched and holds what the loudspeakers played; taking it out there too, with the others' tracks, is still to do.
 
 **Running the show.** The rundown belongs to the episode (`EpisodeInfo::rundown`), and only the hostmaster has it. `Desk.running` tells
 a booth the segment, whether its person is on or next, and when the segment ends on the hostmaster's clock. So nothing has to be sent

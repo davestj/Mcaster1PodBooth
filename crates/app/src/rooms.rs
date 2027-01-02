@@ -9,6 +9,7 @@ use podbooth_publish::Method;
 
 use crate::icons::{self, Icon};
 use crate::parts::{self, Touch, dim, field, glass, heading, main_button, within};
+use crate::prefs::Page;
 use crate::prompter;
 use crate::state::{Recorder, Room, State};
 use crate::theme::{self, DIM, GAP, GOLD, GREEN, NAVY, RED, RED_TEXT, Size, TEXT};
@@ -248,7 +249,7 @@ fn guest(ui: &mut Ui, state: &mut State) {
             state.settings.prompter.seat(0, &screen);
         }
         if ui.button("Other PodBooths").clicked() {
-            state.booths.open = true;
+            state.prefs.open_at(Page::Net);
         }
     });
 }
@@ -276,7 +277,7 @@ fn teleprompter(ui: &mut Ui, state: &mut State) {
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut prompter.on, "Teleprompter").on_hover_text("Shows the script of the episode, which you write in Plan");
         if ui.button("Other PodBooths").on_hover_text("PodCasterNet: everyone reads on their own computer").clicked() {
-            state.booths.open = true;
+            state.prefs.open_at(Page::Net);
         }
         if !prompter.on {
             return;

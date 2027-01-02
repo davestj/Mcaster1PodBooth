@@ -21,6 +21,11 @@ Standalone podcast studio in Rust. Read `docs/REQUIREMENTS.md`, `docs/DESIGN.md`
 
 ## Working on it
 
+- No long tests and no builds with large files on Dave's Mac (Dave, 2027-01-01). Copy the tree to `mc1desktop`, folder
+  `~/podbooth-build/source`, and run clippy and tests there, with `nice`. `podbooth-camera` has code that only the Mac uses, so leave it
+  out of clippy on Linux. On the Mac only the installers, and delete `target` afterwards.
+- `crates/app/src/prefs.rs` is Preferences: what belongs to PodBooth itself. `--preferences sound` opens a page for a picture.
+
 - `crates/app/src/state.rs` is everything the window shows and does, without drawing. `rooms.rs` draws the four rooms.
 - Keep test runs away from real shows: `MC1PODBOOTH_DIR=/some/temp/dir`.
 - A picture without a person: `mcaster1podbooth --room record --size 640x480 --screenshot out.png`. `--input NAME --record SECONDS` records.
@@ -51,6 +56,7 @@ Standalone podcast studio in Rust. Read `docs/REQUIREMENTS.md`, `docs/DESIGN.md`
 - `crates/voice` is live voice. `--example echo -- "Loopback Audio" 30 out.wav` measures the way from microphone to ear through real
   devices: that device gives back 14 % of what is played on it. Two windows: `voice = true` in both `net.toml`, and always
   `--output "Loopback Audio"`, or it comes out of Dave's loudspeakers.
+- `--example speakers -- "Loopback Audio" voice.f32` in `crates/voice` measures how much of a voice comes back with and without echo removal.
 - `crates/web` is the web server. The admin area answers only on this computer, never through nginx or under another name. Pages have no
   scripts. Tests listen on 127.0.0.1 only: the firewall of macOS holds back a freshly built program on any other address.
 - `PUBLISH=folder cargo test --release -p podbooth-app publish_it -- --ignored --nocapture` does what the Publish button does, with

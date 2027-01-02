@@ -3,6 +3,7 @@
 //! hears themselves come back. What is recorded doesn't pass through here.
 #![forbid(unsafe_code)]
 
+mod echo;
 mod stream;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +16,7 @@ use anyhow::Result;
 use podbooth_audio::{Mouth, Whisper};
 use podbooth_net::Voices;
 
+pub use echo::Echo;
 pub use stream::{FRAME, Piece, RATE, SILENCE};
 use stream::{Incoming, Outgoing};
 
@@ -168,6 +170,8 @@ struct Shared {
     heard: Mutex<BTreeMap<String, Heard>>,
     mouth: Mutex<Option<Mouth>>,
     whisper: Mutex<Option<Whisper>>,
+    /// We listen on loudspeakers.
+    echo: AtomicBool,
     stop: AtomicBool,
 }
 
@@ -187,15 +191,27 @@ impl Live {
         let s = shared.clone();
         let thread = std::thread::spawn(move || {
             let (mut room, mut next) = (Room::default(), Instant::now());
+            let mut echo: Option<Echo> = None;
             while !s.stop.load(Relaxed) {
                 let mut mic = SILENCE;
                 if let Some(mouth) = &mut *lock(&s.mouth) {
                     mouth.read(&mut mic);
                 }
+                if s.echo.load(Relaxed) {
+                    // If it ever fails, the voice itself matters more.
+                    if let Ok(clean) = echo.get_or_insert_default().clean(&mic) {
+                        mic = clean;
+                    }
+                } else {
+                    echo = None;
+                }
                 let orders = lock(&s.orders).clone();
                 let ear = room.tick(&voices, &orders, &mic);
                 if let Some(whisper) = &*lock(&s.whisper) {
                     whisper.say(&ear);
+                }
+                if let Some(echo) = &mut echo {
+                    let _ = echo.plays(&ear);
                 }
                 *lock(&s.heard) = room.heard();
                 next += TICK;
@@ -212,6 +228,11 @@ impl Live {
 
     pub fn order(&self, orders: Orders) {
         *lock(&self.shared.orders) = orders;
+    }
+
+    /// Takes what our loudspeakers play out of what the others hear from us.
+    pub fn remove_echo(&self, on: bool) {
+        self.shared.echo.store(on, Relaxed);
     }
 
     /// Our microphone. Without one we only listen.

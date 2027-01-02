@@ -64,6 +64,25 @@ pub fn check_updates() -> Job<anyhow::Result<crate::updates::Release>> {
     Job::start(|_| crate::updates::ask())
 }
 
+pub fn outputs() -> Job<anyhow::Result<Vec<podbooth_audio::Output>>> {
+    Job::start(|_| podbooth_audio::outputs())
+}
+
+/// Opens a folder in the file manager of the system.
+pub fn reveal(folder: &std::path::Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(folder).context("the folder isn't there")?;
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    let mut child = std::process::Command::new(program).arg(folder).spawn().context("the folder can't be opened")?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 /// `count` is the number of bars for each track.
 pub fn outlines(files: Vec<PathBuf>, count: usize) -> Job<Vec<Vec<f32>>> {
     Job::start(move |_| files.iter().map(|f| podbooth_codecs::outline(f, count).unwrap_or_default()).collect())

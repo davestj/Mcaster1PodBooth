@@ -1,5 +1,16 @@
 # What's new in Mcaster1PodBooth
 
+## 0.2.10-alpha - 2027-01-01
+
+- Preferences: one window for everything about PodBooth, behind a button that says so, or Cmd and comma (Ctrl on Windows and Linux).
+  Its pages are General, Sound, Teleprompter, PodCasterNet, Web server, Files and About.
+- New there: choose the headphones or loudspeakers that PodBooth uses, where it always took the system's choice before.
+- New there: keep shows and recordings in another folder, for example on a larger disk. Nothing is moved or deleted.
+- New there: ask for a new version when PodBooth starts. It is off until you turn it on.
+- Live voice works with loudspeakers: "Remove echo" in Backstage takes what they play out of your microphone, so the others don't hear
+  themselves come back. It turns itself on when the system says that you listen on loudspeakers, and you can switch it yourself.
+- Headphones still sound best. Recordings are never changed, so a recording made beside loudspeakers also holds the other voices.
+
 ## 0.2.9-alpha - 2027-01-01
 
 - Live voice: everyone in the show hears everyone else on headphones, and never their own voice coming back. Turn it on in Backstage, on

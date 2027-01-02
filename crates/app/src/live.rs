@@ -14,7 +14,7 @@ use podbooth_voice::{Heard, Orders, RATE, Talk};
 
 use crate::booths::Booths;
 use crate::parts::{self, dim};
-use crate::state::{Level, Recorder, State, tracks};
+use crate::state::{Level, Recorder, Settings, State, tracks};
 use crate::theme::{self, GOLD, GREEN};
 
 /// After the headphones could not be opened.
@@ -78,6 +78,11 @@ impl Live {
         self.mouse = Held::default();
     }
 
+    /// On by itself with loudspeakers, if nobody chose.
+    fn removes_echo(&self, chosen: Option<bool>) -> bool {
+        chosen.unwrap_or_else(|| self.ear.as_ref().is_some_and(Ear::speakers))
+    }
+
     pub fn has_ear(&self) -> bool {
         self.ear.is_some()
     }
@@ -87,6 +92,12 @@ impl Live {
             engine.set_ear(None);
         }
         self.ear = None;
+    }
+
+    /// Opens it again at once, on another device.
+    pub fn change_ear(&mut self) {
+        self.close_ear();
+        self.again = None;
     }
 
     fn cough(&self) -> bool {
@@ -153,6 +164,7 @@ impl State {
                 live.mouth = true;
             }
         }
+        engine.remove_echo(live.removes_echo(self.settings.remove_echo));
         engine.order(Orders {
             silent: live.silenced || live.cough(),
             talk: live.talk(leads).cloned(),
@@ -175,7 +187,7 @@ impl State {
         if !ready || !first || cfg!(test) || self.live.again.is_some_and(|a| a.elapsed() < AGAIN) {
             return;
         }
-        match Ear::open(RATE, gain, self.forced_output.as_deref()) {
+        match Ear::open(RATE, gain, self.output().as_deref()) {
             Ok(ear) => {
                 if let Some((_, engine)) = &self.live.engine {
                     engine.set_ear(Some(ear.whisper()));
@@ -235,7 +247,7 @@ impl State {
 }
 
 /// Above the chat: who is heard, and the buttons for what the listeners must not hear.
-pub fn panel(ui: &mut Ui, live: &mut Live, booths: &mut Booths, gain: &mut f32) {
+pub fn panel(ui: &mut Ui, live: &mut Live, booths: &mut Booths, settings: &mut Settings) {
     let config = booths.net.config();
     let leads = config.role == Role::Hostmaster;
     let mut on = config.voice;
@@ -311,13 +323,24 @@ pub fn panel(ui: &mut Ui, live: &mut Live, booths: &mut Booths, gain: &mut f32) 
             }
         }
     });
-    parts::slider(ui, "Volume of the others", gain, -30.0..=12.0, " dB");
+    hearing(ui, live, settings);
     if live.ear.as_ref().is_some_and(Ear::speakers) {
-        let text = "You listen on loudspeakers, so the others hear themselves come back. Put on headphones.";
+        let text = "You listen on loudspeakers, so your recording holds the others too. Headphones sound best.";
         ui.label(RichText::new(text).color(GOLD));
     } else {
-        dim(ui, "Everyone needs headphones, or the others hear themselves come back.");
+        dim(ui, "Headphones sound best: a recording also holds what loudspeakers play.");
     }
+}
+
+/// How we hear the others, also in Preferences.
+pub fn hearing(ui: &mut Ui, live: &Live, settings: &mut Settings) {
+    let mut removes = live.removes_echo(settings.remove_echo);
+    let about =
+        "For loudspeakers: the others don't hear themselves come back. With headphones your voice sounds better without it.";
+    if ui.checkbox(&mut removes, "Remove echo").on_hover_text(about).changed() {
+        settings.remove_echo = Some(removes);
+    }
+    parts::slider(ui, "Volume of the others", &mut settings.others_gain, -30.0..=12.0, " dB");
 }
 
 /// Also for a recording alone.
